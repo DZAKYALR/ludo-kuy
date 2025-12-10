@@ -228,6 +228,8 @@ class AudioService {
               const a = new Audio(pick);
               a.volume = 0.5;
               a.play().catch(() => this.playTone(200, 'triangle', 0.2, 0.2));
+              // Hard cap: stop after ~5s to avoid long files hogging soundscape
+              setTimeout(() => { a.pause(); a.currentTime = 0; }, 5000);
           } else {
               // fallback tone
               const toneMap: Record<string, [number, OscillatorType]> = {
@@ -251,6 +253,7 @@ class AudioService {
       const a = new Audio(pick);
       a.volume = 0.35;
       a.play().catch(() => {});
+      setTimeout(() => { a.pause(); a.currentTime = 0; }, 5000);
   }
 }
 

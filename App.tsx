@@ -204,6 +204,7 @@ const App: React.FC = () => {
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
   const [hasSavedGame, setHasSavedGame] = useState(false);
   const [importingZip, setImportingZip] = useState(false);
+  const [showAutoConfirm, setShowAutoConfirm] = useState(false);
 
   // --- EFFECTS ---
 
@@ -266,7 +267,7 @@ const App: React.FC = () => {
       }
   }, [autoPlay, gameState.waitingForMove, gameState.diceValue, gameState.players, gameState.currentPlayerIndex, isAnimating, showManualPicker]);
 
-  const triggerCameo = useCallback((playerIndex: number, mood: 'idle'|'happy'|'sad'|'mad'|'boss') => {
+  const triggerCameo = useCallback((playerIndex: number, mood: 'idle'|'happy'|'sad'|'mad'|'boss', opts?: { mutePositive?: boolean }) => {
       if (!gameState.gameStarted) return;
       const player = gameState.players[playerIndex];
       if (!player) return;
@@ -281,8 +282,8 @@ const App: React.FC = () => {
       setBoardCameo({ playerIndex, img, side: playerIndex, key: Date.now(), label: labelMap[mood], mood });
       cameoTimerRef.current = window.setTimeout(() => setBoardCameo(null), 3000);
       // Pair with SFX
-      if (mood === 'happy') audioService.playSfx('laugh');
-      if (mood === 'boss' || mood === 'happy') {
+      if (mood === 'happy' && !opts?.mutePositive) audioService.playSfx('laugh');
+      if ((mood === 'boss' || mood === 'happy') && !opts?.mutePositive) {
           audioService.playSfx('congrate');
           audioService.playBacksound('congrate');
       }
@@ -384,7 +385,11 @@ const App: React.FC = () => {
   };
 
   const toggleAutoPlay = () => {
-      setAutoPlay(a => a === 'OFF' ? 'DEMO' : 'OFF');
+      if (autoPlay === 'OFF') {
+          setShowAutoConfirm(true);
+      } else {
+          setAutoPlay('OFF');
+      }
   };
 
   const handleZipUpload = async (file?: File | null) => {
@@ -972,8 +977,12 @@ const App: React.FC = () => {
       if (killOccurred) {
           audioService.playKill();
           log(`${newPlayers[playerIndex].name} nge-kill musuh!`);
-          triggerCameo(playerIndex, 'happy');
-          victims.forEach(v => triggerCameo(v, 'sad'));
+          const randomMood = Math.random() < 0.5 ? 'mad' : 'sad';
+          triggerCameo(playerIndex, randomMood as 'mad' | 'sad', { mutePositive: true }); // no congrats on kill
+          victims.forEach(v => {
+              const victimMood = Math.random() < 0.5 ? 'sad' : 'mad';
+              triggerCameo(v, victimMood as 'mad' | 'sad');
+          });
           if (currentPlayer.hasExtraKillBuff) {
               showNotification("⚔️ Bonus kill! +3 langkah");
               currentPlayer.hasExtraKillBuff = false;
