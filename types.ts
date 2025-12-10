@@ -53,6 +53,8 @@ export interface Player {
       happy: string | null;
       sad: string | null;
       mad: string | null;
+      boss?: string | null;
+      cameos?: (string | null)[];
   };
   pawns: number[]; 
   pawnEffects: {
@@ -78,6 +80,7 @@ export interface GameSettings {
   boardBackground: string | null;
   bgmUrl: string;
   bgmVolume: number;
+  bgmCustomName: string | null;
   allowKillStacked: boolean;
   theme: BoardTheme;
   pawnTheme: PawnTheme;

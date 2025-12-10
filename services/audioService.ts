@@ -3,6 +3,38 @@ class AudioService {
   private bgmAudio: HTMLAudioElement | null = null;
   private isMusicEnabled: boolean = false;
   private volume: number = 0.3;
+  private bgmLoopId: number | null = null;
+  private currentTrack: string = '';
+  // Banks filled with local files (served from /sfx/**)
+  private sfxBank: Record<'sad' | 'laugh' | 'intense' | 'congrate', string[]> = {
+    sad: [
+      '/sfx/sad/man-crying-3-184689.mp3',
+      '/sfx/sad/crying-male-103153.mp3',
+      '/sfx/sad/sad-trumpet-46384.mp3',
+      '/sfx/sad/crying-411857.mp3',
+    ],
+    laugh: [
+      '/sfx/laugh/sinister-laugh-140131.mp3',
+      '/sfx/laugh/evil-laugh-89423.mp3',
+      '/sfx/laugh/witch-laugh-401713.mp3',
+    ],
+    intense: [
+      '/sfx/intense/ouch-43811.mp3',
+      '/sfx/intense/ouchmp3-14591.mp3',
+      '/sfx/intense/desperate-shout-106691.mp3',
+    ],
+    congrate: [
+      '/sfx/congrate/clap-100659.mp3',
+      '/sfx/congrate/congratulations-deep-voice-172193.mp3',
+      '/sfx/congrate/crowd-cheer-in-school-auditorium-236699.mp3',
+      '/sfx/congrate/tada-fanfare-a-6313.mp3',
+    ],
+  };
+
+  private backsoundBank: Record<'sad' | 'congrate', string[]> = {
+    sad: ['/sfx/backsound/sad/aww-8277.mp3'],
+    congrate: ['/sfx/backsound/congrate/crowd-cheer-406646.mp3'],
+  };
 
   private getContext(): AudioContext {
     if (!this.ctx) {
@@ -11,14 +43,28 @@ class AudioService {
     return this.ctx;
   }
 
+  private ensureContextActive(): AudioContext {
+    const ctx = this.getContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    return ctx;
+  }
+
   constructor() {
-    this.setTrack('https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3'); // Cheerful background tune
+    this.setTrack('generated'); // Start with offline-safe chip loop (muted until user enables)
   }
 
   toggleMusic(enabled: boolean) {
     this.isMusicEnabled = enabled;
+    if (this.currentTrack === 'generated') {
+      if (enabled) this.startGeneratedBgm(); else this.stopGeneratedBgm();
+      return;
+    }
     if (!this.bgmAudio) return;
     if (enabled) {
+      // Safari/Chrome require resumed context after user gesture
+      this.ensureContextActive();
       this.bgmAudio.volume = this.volume;
       // User interaction required before playing
       this.bgmAudio.play().catch(e => console.log("Audio autoplay blocked until interaction"));
@@ -28,25 +74,65 @@ class AudioService {
   }
 
   setTrack(url: string) {
+    this.currentTrack = url;
+    this.stopGeneratedBgm();
+    if (url === 'generated') {
+      this.bgmAudio?.pause();
+      this.bgmAudio = null;
+      if (this.isMusicEnabled) this.startGeneratedBgm();
+      return;
+    }
     if (this.bgmAudio) {
       this.bgmAudio.pause();
     }
-    this.bgmAudio = new Audio(url);
+    this.bgmAudio = new Audio();
+    if (!url.startsWith('data:')) {
+      this.bgmAudio.crossOrigin = "anonymous";
+    }
+    this.bgmAudio.src = url;
     this.bgmAudio.loop = true;
     this.bgmAudio.volume = this.volume;
+    this.bgmAudio.load();
     if (this.isMusicEnabled) {
+      this.ctx?.resume().catch(() => {});
       this.bgmAudio.play().catch(e => console.log("Audio autoplay blocked until interaction"));
     }
   }
 
   setVolume(vol: number) {
-    this.volume = Math.max(0, Math.min(1, vol));
+    // Cap BGM loudness at 30% to avoid overpowering SFX
+    this.volume = Math.max(0, Math.min(0.3, vol));
     if (this.bgmAudio) this.bgmAudio.volume = this.volume;
+  }
+
+  private stopGeneratedBgm() {
+    if (this.bgmLoopId !== null) {
+      clearInterval(this.bgmLoopId);
+      this.bgmLoopId = null;
+    }
+  }
+
+  private startGeneratedBgm() {
+    this.stopGeneratedBgm();
+    const ctx = this.getContext();
+    this.ctx?.resume().catch(() => {});
+    const playNote = (freq: number, duration: number, delayMs: number, type: OscillatorType = 'square', gain: number = this.volume * 0.5) => {
+      setTimeout(() => this.playTone(freq, type, duration, gain), delayMs);
+    };
+    this.bgmLoopId = window.setInterval(() => {
+      // simple chip loop with slight variations
+      const baseDelay = 0;
+      playNote(220, 0.15, baseDelay, 'square', this.volume * 0.5);
+      playNote(440, 0.12, baseDelay + 120, 'triangle', this.volume * 0.4);
+      playNote(330, 0.12, baseDelay + 240, 'square', this.volume * 0.45);
+      playNote(262, 0.18, baseDelay + 420, 'sawtooth', this.volume * 0.35);
+      playNote(523, 0.12, baseDelay + 620, 'triangle', this.volume * 0.3);
+    }, 1800);
   }
 
   playTone(freq: number, type: OscillatorType, duration: number, volume: number = 0.1) {
     try {
-      const ctx = this.getContext();
+      const ctx = this.ensureContextActive();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
@@ -67,27 +153,28 @@ class AudioService {
   }
 
   playDiceRoll() {
+    // Punchier dice; slightly louder than bgm cap
     for(let i=0; i<6; i++) {
-      setTimeout(() => this.playTone(400 + (Math.random()*300), 'square', 0.05, 0.05), i * 60);
+      setTimeout(() => this.playTone(400 + (Math.random()*300), 'square', 0.05, 0.12), i * 60);
     }
   }
 
   playStep() {
-    this.playTone(600, 'sine', 0.05, 0.1); 
-    setTimeout(() => this.playTone(300, 'triangle', 0.05, 0.1), 20);
+    this.playTone(620, 'sine', 0.06, 0.2); 
+    setTimeout(() => this.playTone(320, 'triangle', 0.05, 0.18), 20);
   }
 
   playMove() {
-    this.playTone(400, 'sine', 0.1);
+    this.playTone(420, 'sine', 0.12, 0.18);
   }
 
   playKill() {
-    const ctx = this.getContext();
+    const ctx = this.ensureContextActive();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.frequency.setValueAtTime(800, ctx.currentTime);
     osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.3);
-    gain.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain.gain.setValueAtTime(0.35, ctx.currentTime);
     gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.3);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -114,7 +201,7 @@ class AudioService {
 
   playTeleport() {
       // Whoosh
-      const ctx = this.getContext();
+      const ctx = this.ensureContextActive();
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.frequency.setValueAtTime(200, ctx.currentTime);
@@ -130,6 +217,40 @@ class AudioService {
   playMagnet() {
       // Zap
       this.playTone(100, 'sawtooth', 0.3, 0.2);
+  }
+
+  playSfx(category: 'sad' | 'laugh' | 'intense' | 'congrate') {
+      try {
+          this.ensureContextActive();
+          const bank = this.sfxBank[category] || [];
+          const pick = bank.length ? bank[Math.floor(Math.random() * bank.length)] : null;
+          if (pick) {
+              const a = new Audio(pick);
+              a.volume = 0.5;
+              a.play().catch(() => this.playTone(200, 'triangle', 0.2, 0.2));
+          } else {
+              // fallback tone
+              const toneMap: Record<string, [number, OscillatorType]> = {
+                  sad: [220, 'sine'],
+                  laugh: [660, 'square'],
+                  intense: [520, 'sawtooth'],
+                  congrate: [880, 'triangle']
+              };
+              const [freq, type] = toneMap[category] || [400, 'sine'];
+              this.playTone(freq, type as OscillatorType, 0.25, 0.2);
+          }
+      } catch (e) {
+          console.error('SFX play failed', e);
+      }
+  }
+
+  playBacksound(category: 'sad' | 'congrate') {
+      const bank = this.backsoundBank[category] || [];
+      const pick = bank.length ? bank[Math.floor(Math.random() * bank.length)] : null;
+      if (!pick) return;
+      const a = new Audio(pick);
+      a.volume = 0.35;
+      a.play().catch(() => {});
   }
 }
 

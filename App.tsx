@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { GameState, Player, PlayerColor, DiceMode, LeaderboardEntry, PowerUpType, BoardTheme, PawnTheme } from './types';
@@ -12,33 +12,120 @@ import { saveGameResult, saveCurrentGame, loadCurrentGame, clearSavedGame, getLe
 
 type MenuView = 'MAIN' | 'SETUP' | 'PLAYERS' | 'LEADERBOARD' | 'SETTINGS';
 type PauseTab = 'MENU' | 'SETTINGS' | 'PLAYERS';
+type AutoPlayMode = 'OFF' | 'DEMO';
 
-// Helper to compress images for local storage
-const compressImage = (file: File, targetWidth: number = 150): Promise<string> => {
+// Helper to read images without recompression (preserve alpha/quality)
+const readImageAsDataUrl = (file: File): Promise<string> => {
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.readAsDataURL(file);
-        reader.onload = (event) => {
-            const img = new Image();
-            img.src = event.target?.result as string;
-            img.onload = () => {
-                const elem = document.createElement('canvas');
-                const scaleFactor = targetWidth / img.width; // Max width configurable
-                elem.width = targetWidth;
-                elem.height = img.height * scaleFactor;
-                const ctx = elem.getContext('2d');
-                ctx?.drawImage(img, 0, 0, elem.width, elem.height);
-                resolve(elem.toDataURL('image/png', 0.8));
-            };
-        };
+        reader.onload = () => resolve(reader.result as string);
     });
 };
 
+const guessMimeFromName = (name: string) => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.mp3')) return 'audio/mpeg';
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    return 'image/png';
+};
+
+const readAudioAsDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = () => resolve(reader.result as string);
+    });
+};
+
+const bytesToDataUrl = (bytes: Uint8Array, mime: string): Promise<string> => {
+    return new Promise((resolve) => {
+        const blob = new Blob([bytes], { type: mime });
+        const reader = new FileReader();
+        reader.readAsDataURL(blob);
+        reader.onload = () => resolve(reader.result as string);
+    });
+};
+
+// Minimal ZIP reader (deflate & store only) using browser DecompressionStream
+const extractZipEntries = async (file: File): Promise<Record<string, Uint8Array>> => {
+    const buffer = await file.arrayBuffer();
+    const view = new DataView(buffer);
+    const sigEOCD = 0x06054b50;
+    let eocdOffset = -1;
+    for (let i = buffer.byteLength - 22; i >= 0; i--) {
+        if (view.getUint32(i, true) === sigEOCD) {
+            eocdOffset = i;
+            break;
+        }
+    }
+    if (eocdOffset === -1) throw new Error('ZIP footer tidak ditemukan');
+    const totalEntries = view.getUint16(eocdOffset + 10, true);
+    const centralDirOffset = view.getUint32(eocdOffset + 16, true);
+    let cdPtr = centralDirOffset;
+    const entries: Record<string, Uint8Array> = {};
+    const sigCD = 0x02014b50;
+    const sigLocal = 0x04034b50;
+
+    const dec = new TextDecoder();
+
+    for (let i = 0; i < totalEntries; i++) {
+        if (view.getUint32(cdPtr, true) !== sigCD) break;
+        const flags = view.getUint16(cdPtr + 8, true);
+        const method = view.getUint16(cdPtr + 10, true);
+        const compSize = view.getUint32(cdPtr + 20, true);
+        const nameLen = view.getUint16(cdPtr + 28, true);
+        const extraLen = view.getUint16(cdPtr + 30, true);
+        const commentLen = view.getUint16(cdPtr + 32, true);
+        const localOffset = view.getUint32(cdPtr + 42, true);
+        const name = dec.decode(new Uint8Array(buffer, cdPtr + 46, nameLen));
+
+        if (view.getUint32(localOffset, true) !== sigLocal) throw new Error('ZIP corrupt (local header)');
+        const localNameLen = view.getUint16(localOffset + 26, true);
+        const localExtraLen = view.getUint16(localOffset + 28, true);
+        const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+        const dataEnd = dataStart + compSize;
+        const compressed = new Uint8Array(buffer.slice(dataStart, dataEnd));
+
+        let output: Uint8Array;
+        if (method === 0) {
+            output = compressed;
+        } else if (method === 8) {
+            const DS = (window as any).DecompressionStream;
+            if (!DS) {
+                throw new Error('Browser tidak support DecompressionStream (deflate)');
+            }
+            const stream = new DS('deflate-raw');
+            const decompressed = await new Response(new Blob([compressed]).stream().pipeThrough(stream)).arrayBuffer();
+            output = new Uint8Array(decompressed);
+        } else {
+            throw new Error(`Kompresi ${method} belum didukung`);
+        }
+
+        // Skip folders
+        if (!name.endsWith('/')) {
+            entries[name] = output;
+        }
+
+        cdPtr += 46 + nameLen + extraLen + commentLen;
+        // Data descriptor flag (bit 3) ignored because we read sizes from central dir
+    }
+
+    if (Object.keys(entries).length === 0) {
+        throw new Error('ZIP kosong atau struktur tidak dikenal');
+    }
+
+    return entries;
+};
+
 const INITIAL_PLAYERS = [
-  { id: 0, color: PlayerColor.Red, name: 'Red', hex: '#EF4444', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null} },
-  { id: 1, color: PlayerColor.Green, name: 'Green', hex: '#22C55E', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null} },
-  { id: 2, color: PlayerColor.Yellow, name: 'Yellow', hex: '#EAB308', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null} },
-  { id: 3, color: PlayerColor.Blue, name: 'Blue', hex: '#3B82F6', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null} },
+  { id: 0, color: PlayerColor.Red, name: 'Red', hex: '#EF4444', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null, boss: null, cameos: Array(5).fill(null)} },
+  { id: 1, color: PlayerColor.Green, name: 'Green', hex: '#22C55E', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null, boss: null, cameos: Array(5).fill(null)} },
+  { id: 2, color: PlayerColor.Yellow, name: 'Yellow', hex: '#EAB308', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null, boss: null, cameos: Array(5).fill(null)} },
+  { id: 3, color: PlayerColor.Blue, name: 'Blue', hex: '#3B82F6', pawns: [-1, -1, -1, -1], pawnEffects: Array(4).fill({isShielded:false, frozenTurns: 0}), hasDoubleStep: false, isReversed: false, hasExtraKillBuff: false, finishedPawns: 0, rank: 0, stats: { kills: 0, wins: 0 }, emotes: {idle: null, happy: null, sad: null, mad: null, boss: null, cameos: Array(5).fill(null)} },
 ];
 
 const EMOTE_LABELS: Record<string, string> = {
@@ -50,10 +137,22 @@ const EMOTE_LABELS: Record<string, string> = {
 
 const App: React.FC = () => {
   const BGM_PRESETS = [
-    { label: 'Arcade Waves', url: 'https://cdn.pixabay.com/audio/2022/03/15/audio_5c6de708fd.mp3' },
-    { label: 'Synth Chill', url: 'https://cdn.pixabay.com/audio/2022/03/14/audio_7e2760ad0c.mp3' },
-    { label: 'Pixel Groove', url: 'https://cdn.pixabay.com/audio/2022/03/16/audio_6cc6be7b7f.mp3' },
-    { label: 'Cheerful Run', url: 'https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3' }
+    { label: 'Chip Loop (Offline)', url: 'generated' },
+    { label: 'Local: EDM Gaming 335408', url: '/music/edm-gaming-music-335408(1).mp3' },
+    { label: 'Local: Gaming BG 379533', url: '/music/game-gaming-minecraft-background-music-379533(1).mp3' },
+    { label: 'Local: Kids Gaming 295075', url: '/music/kids-game-gaming-background-music-295075(1).mp3' },
+    { label: 'Local: Beats 405002', url: '/music/no-copyright-gaming-background-music-for-minecraftgaming-405002(1).mp3' },
+    { label: 'Local: Fun Playtime 259703', url: '/music/play-time-fun-upbeat-gaming-birthday-music-259703(1).mp3' },
+    { label: 'Gaming Chill 372242', url: 'https://cdn.pixabay.com/download/audio/2024/06/11/audio_74f7bf2aa8.mp3?filename=gaming-game-minecraft-background-music-372242.mp3' },
+    { label: 'Gaming Chill 278382', url: 'https://cdn.pixabay.com/download/audio/2023/04/05/audio_65d29f13c9.mp3?filename=gaming-game-minecraft-background-music-278382.mp3' },
+    { label: 'Upbeat Gaming 379533', url: 'https://cdn.pixabay.com/download/audio/2024/07/02/audio_68dc4e1b16.mp3?filename=gaming-minecraft-background-music-379533.mp3' },
+    { label: 'Fun Playtime 259703', url: 'https://cdn.pixabay.com/download/audio/2023/03/23/audio_2d13f1e71c.mp3?filename=play-time-fun-upbeat-gaming-birthday-music-259703.mp3' },
+    { label: 'Gaming Chill 387000', url: 'https://cdn.pixabay.com/download/audio/2024/08/08/audio_6ed9265da5.mp3?filename=gaming-game-minecraft-background-music-387000.mp3' },
+    { label: 'Trap Energy 347787', url: 'https://cdn.pixabay.com/download/audio/2024/04/10/audio_c7edcf7acb.mp3?filename=energy-gaming-sport-beat-347787.mp3' },
+    { label: 'Gaming Chill 362185', url: 'https://cdn.pixabay.com/download/audio/2024/05/09/audio_4b52b9e7b3.mp3?filename=game-gaming-minecraft-background-music-362185.mp3' },
+    { label: 'Gaming Chill 385611', url: 'https://cdn.pixabay.com/download/audio/2024/08/05/audio_ef26fecdf3.mp3?filename=game-gaming-background-music-385611.mp3' },
+    { label: 'Kids Gaming 297733', url: 'https://cdn.pixabay.com/download/audio/2023/08/07/audio_666699d2d7.mp3?filename=kids-game-gaming-background-music-297733.mp3' },
+    { label: 'Beats Gaming 405002', url: 'https://cdn.pixabay.com/download/audio/2024/10/10/audio_bccf5dc50e.mp3?filename=gaming-background-music-for-minecraftgaming-405002.mp3' }
   ];
   // --- STATE ---
   const [gameState, setGameState] = useState<GameState>({
@@ -72,8 +171,9 @@ const App: React.FC = () => {
         activePowerUps: Object.values(PowerUpType),
         boardColor: '#ffffff',
         boardBackground: null,
-        bgmUrl: 'https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3',
+        bgmUrl: 'generated',
         bgmVolume: 0.3,
+        bgmCustomName: null,
         allowKillStacked: false,
         theme: BoardTheme.CLASSIC,
         pawnTheme: PawnTheme.STANDEE,
@@ -95,10 +195,15 @@ const App: React.FC = () => {
   const [showLog, setShowLog] = useState(false);
   const [showPauseMenu, setShowPauseMenu] = useState(false);
   const [pauseTab, setPauseTab] = useState<PauseTab>('MENU');
+  const [settingsTab, setSettingsTab] = useState<'THEME' | 'SOUND' | 'GAME' | 'PLAYER'>('THEME');
   const [musicEnabled, setMusicEnabled] = useState(false);
+  const [autoPlay, setAutoPlay] = useState<AutoPlayMode>('OFF');
+  const [boardCameo, setBoardCameo] = useState<{playerIndex: number; img: string; side: number; key: number; label: string; mood: 'idle'|'happy'|'sad'|'mad'|'boss'} | null>(null);
+  const cameoTimerRef = useRef<number | null>(null);
   const [notification, setNotification] = useState<string | null>(null);
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>([]);
   const [hasSavedGame, setHasSavedGame] = useState(false);
+  const [importingZip, setImportingZip] = useState(false);
 
   // --- EFFECTS ---
 
@@ -122,6 +227,71 @@ const App: React.FC = () => {
       audioService.setVolume(gameState.settings.bgmVolume);
       if (musicEnabled) audioService.toggleMusic(true);
   }, [gameState.settings.bgmUrl, gameState.settings.bgmVolume, musicEnabled]);
+  // Simple auto-play demo: if enabled, roll automatically when it's a human's turn and no move yet
+  useEffect(() => {
+      if (autoPlay !== 'DEMO') return;
+      if (!gameState.gameStarted || gameState.winner || isAnimating || showManualPicker) return;
+      if (gameState.waitingForMove) {
+          // If only one move, let existing auto-move effect handle it
+          return;
+      }
+      if (!gameState.diceRolled && diceMode === 'AUTO') {
+          performRoll();
+      }
+  }, [autoPlay, gameState, isAnimating, showManualPicker, diceMode]);
+
+  // Auto-select pawn when multiple choices exist
+  useEffect(() => {
+      if (autoPlay !== 'DEMO') return;
+      if (!gameState.gameStarted || gameState.winner || isAnimating || showManualPicker) return;
+      if (!gameState.waitingForMove || !gameState.diceValue) return;
+
+      const player = gameState.players[gameState.currentPlayerIndex];
+      const dice = gameState.diceValue;
+      const movable: number[] = [];
+      player.pawns.forEach((step, idx) => {
+          if (player.pawnEffects[idx].frozenTurns > 0) return;
+          if (player.isReversed) {
+              if (step === -1 && dice === 6) movable.push(idx);
+              else if (step > 0 && step < 56) movable.push(idx);
+          } else {
+              if (step === -1 && dice === 6) movable.push(idx);
+              else if (step + dice <= 56) movable.push(idx);
+          }
+      });
+
+      if (movable.length > 0) {
+          const timer = setTimeout(() => handlePawnClick(movable[0]), 400);
+          return () => clearTimeout(timer);
+      }
+  }, [autoPlay, gameState.waitingForMove, gameState.diceValue, gameState.players, gameState.currentPlayerIndex, isAnimating, showManualPicker]);
+
+  const triggerCameo = useCallback((playerIndex: number, mood: 'idle'|'happy'|'sad'|'mad'|'boss') => {
+      if (!gameState.gameStarted) return;
+      const player = gameState.players[playerIndex];
+      if (!player) return;
+      const cameos = [...(player.emotes.cameos || [])];
+      while (cameos.length < 5) cameos.push(null);
+      if (!cameos.some(Boolean)) return;
+      const moodToIdx: Record<typeof mood, number> = { idle:0, happy:1, sad:2, mad:3, boss:4 };
+      const labelMap: Record<typeof mood, string> = { idle:'Santai', happy:'Senang', sad:'Sedih', mad:'Kesel', boss:'BOSS' };
+      const img = cameos[moodToIdx[mood]] || cameos.find(Boolean) || null;
+      if (!img) return;
+      if (cameoTimerRef.current) window.clearTimeout(cameoTimerRef.current);
+      setBoardCameo({ playerIndex, img, side: playerIndex, key: Date.now(), label: labelMap[mood], mood });
+      cameoTimerRef.current = window.setTimeout(() => setBoardCameo(null), 3000);
+      // Pair with SFX
+      if (mood === 'happy') audioService.playSfx('laugh');
+      if (mood === 'boss' || mood === 'happy') {
+          audioService.playSfx('congrate');
+          audioService.playBacksound('congrate');
+      }
+      if (mood === 'sad') {
+          audioService.playSfx('sad');
+          audioService.playBacksound('sad');
+      }
+      if (mood === 'mad') audioService.playSfx('intense');
+  }, [gameState.gameStarted, gameState.players]);
 
   // --- AUTO-MOVE EFFECT ---
   useEffect(() => {
@@ -136,13 +306,18 @@ const App: React.FC = () => {
           if (currentPlayer.pawnEffects[idx].frozenTurns > 0) return;
           
           let isValid = false;
+          const diceVal = gameState.diceValue || 0;
           if (currentPlayer.isReversed) {
-              if (pVal > 0 && pVal < 56) isValid = true;
+              if (pVal === -1) {
+                  if (diceVal === 6) isValid = true; // allow exit even when reversed
+              } else if (pVal > 0 && pVal < 56) {
+                  isValid = true; // can move backward on track
+              }
           } else {
               if (pVal === -1) {
-                  if (gameState.diceValue === 6) isValid = true;
+                  if (diceVal === 6) isValid = true;
               } else {
-                  if ((pVal + (gameState.diceValue || 0)) <= 56) isValid = true;
+                  if ((pVal + diceVal) <= 56) isValid = true;
               }
           }
 
@@ -206,6 +381,137 @@ const App: React.FC = () => {
       const newState = !musicEnabled;
       setMusicEnabled(newState);
       audioService.toggleMusic(newState);
+  };
+
+  const toggleAutoPlay = () => {
+      setAutoPlay(a => a === 'OFF' ? 'DEMO' : 'OFF');
+  };
+
+  const handleZipUpload = async (file?: File | null) => {
+      if (!file) return;
+      setImportingZip(true);
+      try {
+          const entries = await extractZipEntries(file);
+          const folderMap = new Map<string, {
+              emotes: Partial<Player['emotes']>;
+              cameos: (string | null)[];
+          }>();
+
+          const slots: Array<{match: RegExp, key: keyof Player['emotes']}> = [
+              { match: /(^|\/)idle\./i, key: 'idle' },
+              { match: /(^|\/)iddle\./i, key: 'idle' }, // typo support
+              { match: /(^|\/)happy\./i, key: 'happy' },
+              { match: /(^|\/)senang\./i, key: 'happy' },
+              { match: /(^|\/)sad\./i, key: 'sad' },
+              { match: /(^|\/)sedih\./i, key: 'sad' },
+              { match: /(^|\/)mad\./i, key: 'mad' },
+              { match: /(^|\/)angry\./i, key: 'mad' },
+              { match: /(^|\/)boss\./i, key: 'boss' },
+              { match: /(^|\/)win\./i, key: 'boss' },
+          ];
+
+          const cameoSlots = [
+              { match: /(cameo|cameos)[-_]?idle/i, idx: 0 },
+              { match: /(cameo|cameos)[-_]?(happy|senang)/i, idx: 1 },
+              { match: /(cameo|cameos)[-_]?(sad|sedih)/i, idx: 2 },
+              { match: /(cameo|cameos)[-_]?(mad|angry)/i, idx: 3 },
+              { match: /(cameo|cameos)[-_]?(boss|win)/i, idx: 4 },
+          ];
+
+          for (const [fullName, bytes] of Object.entries(entries)) {
+              const parts = fullName.split('/').filter(Boolean);
+              if (parts.length < 2) continue;
+              const folder = parts[0];
+              const fname = parts.slice(1).join('/'); // support nested
+              const normalized = fname.toLowerCase();
+
+              if (!folderMap.has(folder)) {
+                  folderMap.set(folder, { emotes: {}, cameos: [null, null, null, null, null] });
+              }
+              const target = folderMap.get(folder)!;
+
+              let assigned = false;
+              const fileOnly = normalized.split('/').pop() || normalized;
+              const isCameoFolder = normalized.includes('cameos/');
+              const isEmoteFolder = normalized.includes('emotes/');
+
+              // Emotes: only accept if NOT in cameos/ (prefer emotes/ or root)
+              if (!isCameoFolder) {
+                  for (const s of slots) {
+                      if (s.match.test(normalized) || (isEmoteFolder && fileOnly.startsWith('iddle') && s.key === 'idle')) {
+                          const mime = guessMimeFromName(normalized);
+                          (target.emotes as any)[s.key] = await bytesToDataUrl(bytes, mime);
+                          assigned = true;
+                          break;
+                      }
+                  }
+              }
+              if (assigned) continue;
+
+              // Cameos: only accept from cameos/ folder
+              if (isCameoFolder) {
+                  for (const c of cameoSlots) {
+                      if (c.match.test(normalized)) {
+                          const mime = guessMimeFromName(normalized);
+                          target.cameos[c.idx] = await bytesToDataUrl(bytes, mime);
+                          assigned = true;
+                          break;
+                      }
+                  }
+                  if (!assigned) {
+                      const nameMap: Record<string, number> = { idle: 0, happy: 1, sad: 2, mad: 3, boss: 4 };
+                      const nameKey = Object.keys(nameMap).find(k => fileOnly.startsWith(k) || (fileOnly.startsWith('iddle') && k === 'idle'));
+                      if (nameKey) {
+                          const mime = guessMimeFromName(normalized);
+                          target.cameos[nameMap[nameKey]] = await bytesToDataUrl(bytes, mime);
+                          assigned = true;
+                      }
+                  }
+              }
+
+              // Fallback: only fill cameo slots from cameos folder
+              if (!assigned && isCameoFolder && normalized.match(/\.(png|jpg|jpeg|gif|webp)$/)) {
+                  const mime = guessMimeFromName(normalized);
+                  const url = await bytesToDataUrl(bytes, mime);
+                  const idx = target.cameos.findIndex(c => !c);
+                  if (idx !== -1) target.cameos[idx] = url;
+              }
+          }
+
+          if (folderMap.size === 0) {
+              throw new Error('Tidak ada file gambar yang terdeteksi');
+          }
+
+          const newPlayers = [...gameState.players];
+          const folders = Array.from(folderMap.keys()).sort((a,b) => {
+              const na = parseInt(a.replace(/\D+/g, ''), 10);
+              const nb = parseInt(b.replace(/\D+/g, ''), 10);
+              if (isNaN(na) || isNaN(nb)) return a.localeCompare(b);
+              return na - nb;
+          }).slice(0, 4);
+          folders.forEach((folderName, idx) => {
+              const bundle = folderMap.get(folderName)!;
+              const player = newPlayers[idx];
+              player.name = folderName;
+              player.emotes = {
+                  ...player.emotes,
+                  idle: bundle.emotes.idle ?? player.emotes.idle,
+                  happy: bundle.emotes.happy ?? player.emotes.happy,
+                  sad: bundle.emotes.sad ?? player.emotes.sad,
+                  mad: bundle.emotes.mad ?? player.emotes.mad,
+                  boss: bundle.emotes.boss ?? bundle.emotes.happy ?? player.emotes.boss,
+                  cameos: bundle.cameos.map((c, i) => c ?? (player.emotes.cameos?.[i] ?? null))
+              };
+          });
+
+          setGameState(prev => ({ ...prev, players: newPlayers }));
+          showNotification('Import ZIP sukses! (maks 4 folder pertama)');
+      } catch (err: any) {
+          console.error(err);
+          showNotification(`Import gagal: ${err?.message || err}`);
+      } finally {
+          setImportingZip(false);
+      }
   };
 
   const toggleFullscreen = () => {
@@ -350,6 +656,16 @@ const App: React.FC = () => {
 
        const activePlayers = playersState.filter(p => p.rank === 0).length;
        if (activePlayers <= 1 && playersState.length > 1) {
+           // Assign remaining ranks
+           let nextRankVal = Math.max(1, ...playersState.map(p => p.rank || 0));
+           if (playersState.every(p => p.rank === 0)) nextRankVal = 1;
+           playersState.forEach(p => {
+               if (p.rank === 0) {
+                   p.rank = nextRankVal;
+                   nextRankVal += 1;
+               }
+           });
+           setCurrentRank(nextRankVal);
            clearSavedGame(); // Game Over
            return {
                ...prev,
@@ -458,6 +774,7 @@ const App: React.FC = () => {
               switch(powerUp) {
                   case PowerUpType.ROCKET:
                       audioService.playTeleport();
+                      triggerCameo(playerIndex, 'idle');
                       const minR = gameState.settings.rocketMin;
                       const maxR = gameState.settings.rocketMax;
                       const extraSteps = Math.floor(Math.random() * (maxR - minR + 1)) + minR;
@@ -471,27 +788,32 @@ const App: React.FC = () => {
                       powerUpMsg = "🛡️ Tameng nyala!";
                       newPlayers[playerIndex].pawnEffects[pawnIndex].isShielded = true;
                       audioService.playShield();
+                      triggerCameo(playerIndex, 'idle');
                       break;
 
                   case PowerUpType.TRAP:
                       const fDur = gameState.settings.freezeDuration;
                       powerUpMsg = `❄️ Beku ${fDur} giliran!`;
                       newPlayers[playerIndex].pawnEffects[pawnIndex].frozenTurns = fDur + 1; 
+                      triggerCameo(playerIndex, 'sad');
                       break;
                   
                   case PowerUpType.DOUBLE:
                       powerUpMsg = "⚡ Langkah dobel di giliran depan!";
                       newPlayers[playerIndex].hasDoubleStep = true;
+                      triggerCameo(playerIndex, 'idle');
                       break;
 
                   case PowerUpType.DICE_PLUS:
                       powerUpMsg = "🎲 Dapet lempar gratis!";
                       skipTurnSwitch = true;
+                      triggerCameo(playerIndex, 'idle');
                       break;
 
                   case PowerUpType.SHIELD_BREAKER:
                       powerUpMsg = "🔨 Tameng lawan ancur semua!";
                       audioService.playTone(150, 'sawtooth', 0.5);
+                      triggerCameo(playerIndex, 'idle');
                       newPlayers.forEach((p, pI) => {
                           if (pI !== playerIndex) {
                               p.pawnEffects.forEach(e => e.isShielded = false);
@@ -516,6 +838,7 @@ const App: React.FC = () => {
                       if (leaderIdx !== -1) {
                           newPlayers[leaderIdx].isReversed = true;
                           showNotification(`Ngutuk ${newPlayers[leaderIdx].name}!`);
+                          triggerCameo(leaderIdx, 'mad');
                       }
                       break;
 
@@ -599,12 +922,13 @@ const App: React.FC = () => {
                       break;
               }
               if (powerUpMsg) showNotification(powerUpMsg);
-          }
       }
+  }
 
-      // 2. Collision / Kill Logic
-      let killOccurred = false;
-      const myGlobalPos = getGlobalPathIndex(playerIndex, finalStep);
+  // 2. Collision / Kill Logic
+  let killOccurred = false;
+  const victims: number[] = [];
+  const myGlobalPos = getGlobalPathIndex(playerIndex, finalStep);
       
       if (finalStep < 52 && !SAFE_SPOTS_INDICES.includes(getGlobalPathIndex(playerIndex, finalStep))) { 
            const isSafe = SAFE_SPOTS_INDICES.includes(myGlobalPos);
@@ -630,15 +954,16 @@ const App: React.FC = () => {
                                    if (p.pawnEffects[sIdx].isShielded) {
                                        p.pawnEffects[sIdx].isShielded = false;
                                        showNotification("🛡️ Tameng pecah!");
-                                       audioService.playTone(200, 'sawtooth', 0.2);
-                                   } else {
-                                       p.pawns[sIdx] = -1; // Send to base
-                                       killOccurred = true;
-                                       newPlayers[playerIndex].stats.kills += 1;
-                                   }
-                               });
-                           }
+                                   audioService.playTone(200, 'sawtooth', 0.2);
+                               } else {
+                                   p.pawns[sIdx] = -1; // Send to base
+                                   killOccurred = true;
+                                   victims.push(pIdx);
+                                   newPlayers[playerIndex].stats.kills += 1;
+                               }
+                           });
                        }
+                   }
                    }
                });
            }
@@ -647,6 +972,8 @@ const App: React.FC = () => {
       if (killOccurred) {
           audioService.playKill();
           log(`${newPlayers[playerIndex].name} nge-kill musuh!`);
+          triggerCameo(playerIndex, 'happy');
+          victims.forEach(v => triggerCameo(v, 'sad'));
           if (currentPlayer.hasExtraKillBuff) {
               showNotification("⚔️ Bonus kill! +3 langkah");
               currentPlayer.hasExtraKillBuff = false;
@@ -662,6 +989,7 @@ const App: React.FC = () => {
           newPlayers[playerIndex].finishedPawns += 1;
           pawnFinished = true; // Flag for bonus turn
           log(`${newPlayers[playerIndex].name} bidaknya finish!`);
+          triggerCameo(playerIndex, 'boss');
           
           if (newPlayers[playerIndex].finishedPawns === 4) {
               newPlayers[playerIndex].rank = currentRank;
@@ -707,11 +1035,16 @@ const App: React.FC = () => {
     
     // Reverse Move Logic
     if (player.isReversed) {
+        if (currentStep === -1 && dice === 6) {
+            // Allow leaving base even when reversed
+            animatePawnMovement(gameState.currentPlayerIndex, pawnIndex, -1, 1, false, 6);
+            return;
+        }
         if (currentStep > 0 && currentStep < 56) {
              animatePawnMovement(gameState.currentPlayerIndex, pawnIndex, currentStep, -dice, true, dice);
              return;
         } else {
-            return; // Can't move reversed if in base or finished
+            return; // Can't move reversed if finished
         }
     }
 
@@ -767,7 +1100,7 @@ const App: React.FC = () => {
           const currentPlayer = p[prev.currentPlayerIndex];
           const hasMove = currentPlayer.pawns.some((step, idx) => {
               if (currentPlayer.pawnEffects[idx].frozenTurns > 0) return false;
-              if (currentPlayer.isReversed) return step > 0 && step < 56;
+              if (currentPlayer.isReversed) return (step === -1 ? finalVal === 6 : step > 0 && step < 56);
               return step === -1 ? finalVal === 6 : (step + finalVal <= 56);
           });
 
@@ -807,7 +1140,7 @@ const App: React.FC = () => {
             const currentPlayer = p[prev.currentPlayerIndex];
             const hasMove = currentPlayer.pawns.some((step, idx) => {
               if (currentPlayer.pawnEffects[idx].frozenTurns > 0) return false;
-              if (currentPlayer.isReversed) return step > 0 && step < 56;
+              if (currentPlayer.isReversed) return (step === -1 ? finalVal === 6 : step > 0 && step < 56);
               return step === -1 ? finalVal === 6 : (step + finalVal <= 56);
             });
 
@@ -828,6 +1161,23 @@ const App: React.FC = () => {
   const renderPlayersMenu = () => (
       <div className="flex flex-col gap-6 w-full max-w-4xl p-6 glass-panel rounded-2xl animate-in fade-in zoom-in duration-300 h-full overflow-y-auto">
           <h2 className="text-3xl font-black text-center mb-4 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400">Kustom Player</h2>
+          <div className="bg-white/5 border border-dashed border-white/15 rounded-xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                      <div className="font-bold text-sm uppercase text-blue-200">Import ZIP 4 folder</div>
+                      <p className="text-xs opacity-70">Struktur contoh: /player-0/emotes/idle.png,happy.png,sad.png,mad.png,boss.png + /player-0/cameos/idle.png,happy.png,sad.png,mad.png,boss.png. Berlaku player-0..3.</p>
+                  </div>
+                  <label className="px-4 py-2 bg-blue-600 rounded-lg font-bold text-sm cursor-pointer hover:bg-blue-500 disabled:opacity-50">
+                      {importingZip ? 'Loading...' : 'Upload ZIP'}
+                      <input type="file" accept=".zip" className="hidden" onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          handleZipUpload(f);
+                          e.target.value = '';
+                      }} disabled={importingZip}/>
+                  </label>
+              </div>
+              <p className="text-[11px] opacity-60">Folder urut player-0→3 (Red, Green, Yellow, Blue). Cameo boss dipakai saat win penuh.</p>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {gameState.players.map((player, idx) => (
                   <div key={player.id} className="p-4 bg-white/5 rounded-xl border border-white/10 flex flex-col gap-3">
@@ -858,8 +1208,8 @@ const App: React.FC = () => {
                       </div>
                       
                       {/* Emote Uploads */}
-                      <div className="grid grid-cols-4 gap-2 mt-2">
-                          {['idle', 'happy', 'sad', 'mad'].map(emote => (
+                      <div className="grid grid-cols-5 gap-2 mt-2">
+                          {['idle', 'happy', 'sad', 'mad', 'boss'].map(emote => (
                               <div key={emote} className="flex flex-col items-center gap-1">
                                   <label className="w-12 h-12 bg-black/20 rounded-lg flex items-center justify-center cursor-pointer hover:bg-white/10 transition border border-dashed border-white/20 relative overflow-hidden">
                                       {player.emotes[emote as keyof typeof player.emotes] ? (
@@ -869,7 +1219,7 @@ const App: React.FC = () => {
                                       )}
                                       <input type="file" className="hidden" accept="image/*" onChange={async (e) => {
                                           if (e.target.files?.[0]) {
-                                              const base64 = await compressImage(e.target.files[0]);
+                                              const base64 = await readImageAsDataUrl(e.target.files[0]);
                                               const newP = [...gameState.players];
                                               (newP[idx].emotes as any)[emote] = base64;
                                               setGameState(prev => ({...prev, players: newP}));
@@ -879,6 +1229,38 @@ const App: React.FC = () => {
                                   <span className="text-[9px] uppercase opacity-50">{EMOTE_LABELS[emote] || emote}</span>
                               </div>
                           ))}
+                      </div>
+
+                      {/* Cameo Uploads */}
+                      <div className="mt-4">
+                        <div className="text-xs uppercase text-white/60 mb-1">Cameo Latar (5 slot: idle/happy/sad/mad/boss)</div>
+                        <div className="grid grid-cols-5 gap-2">
+                            {(() => {
+                                const slots = player.emotes.cameos && player.emotes.cameos.length ? [...player.emotes.cameos] : [];
+                                while (slots.length < 5) slots.push(null);
+                                return slots;
+                            })().map((img, cameoIdx) => (
+                                <label key={cameoIdx} className="w-16 h-16 bg-black/10 rounded-xl border border-dashed border-white/20 flex items-center justify-center overflow-hidden cursor-pointer hover:border-white/40 transition relative">
+                                    {img ? <img src={img} className="w-full h-full object-cover" /> : <span className="text-[10px] opacity-50">Slot {cameoIdx+1}</span>}
+                                    <input 
+                                      type="file" 
+                                      className="hidden" 
+                                      accept="image/*" 
+                                      onChange={async (e) => {
+                                          if (e.target.files?.[0]) {
+                                              const base64 = await readImageAsDataUrl(e.target.files[0]);
+                                              const newP = [...gameState.players];
+                                              const arr = [...(newP[idx].emotes.cameos || Array(4).fill(null))];
+                                              arr[cameoIdx] = base64;
+                                              newP[idx].emotes.cameos = arr;
+                                              setGameState(prev => ({...prev, players: newP}));
+                                              e.target.value = '';
+                                          }
+                                      }}
+                                    />
+                                </label>
+                            ))}
+                        </div>
                       </div>
                   </div>
               ))}
@@ -923,7 +1305,7 @@ const App: React.FC = () => {
   );
   
   const renderSettingsMenu = (isOverlay: boolean = false) => (
-     <div className={`flex flex-col gap-4 w-full ${isOverlay ? 'h-[60vh]' : 'max-w-3xl h-full'} p-6 glass-panel rounded-2xl overflow-y-auto`}>
+     <div className={`flex flex-col gap-4 w-full ${isOverlay ? 'h-[60vh]' : 'max-w-3xl h-full'} p-6 bg-black/40 border border-white/10 rounded-2xl shadow-2xl backdrop-blur-md overflow-y-auto`}>
          {!isOverlay && (
              <div className="flex items-center justify-between mb-2">
                  <button onClick={() => setMenuView('MAIN')} className="text-white/50 hover:text-white">◀ Balik</button>
@@ -931,194 +1313,253 @@ const App: React.FC = () => {
                  <div className="w-8"></div>
              </div>
          )}
-         
-         {/* Theme */}
-         <section>
-             <h3 className="font-bold text-sm uppercase text-blue-300 mb-2">Tema Visual</h3>
-             <div className="grid grid-cols-3 md:grid-cols-4 gap-2">
-                 {Object.values(BoardTheme).map(t => (
-                     <button 
-                        key={t}
-                        onClick={() => setGameState(p => ({...p, settings: {...p.settings, theme: t}}))}
-                        className={`p-2 rounded-lg text-xs font-bold border ${gameState.settings.theme === t ? 'bg-blue-500 border-blue-400' : 'bg-black/20 border-transparent'}`}
-                     >
-                         {t}
-                     </button>
-                 ))}
-             </div>
-         </section>
-         
-         {/* Pawn Style */}
-         <section>
-             <h3 className="font-bold text-sm uppercase text-purple-300 mb-2">Gaya Bidak</h3>
-             <div className="grid grid-cols-3 md:grid-cols-4 gap-2">
-                 {Object.values(PawnTheme).map(t => (
-                     <button 
-                        key={t}
-                        onClick={() => setGameState(p => ({...p, settings: {...p.settings, pawnTheme: t}}))}
-                        className={`p-2 rounded-lg text-xs font-bold border ${gameState.settings.pawnTheme === t ? 'bg-purple-500 border-purple-400' : 'bg-black/20 border-transparent'}`}
-                     >
-                         {t.replace('_', ' ')}
-                     </button>
-                 ))}
-             </div>
-             <div className="flex items-center gap-3 mt-3 bg-black/20 p-3 rounded-lg">
-                <input 
-                    type="checkbox" 
-                    checked={gameState.settings.disablePawnEmotes}
-                    onChange={e => setGameState(p => ({...p, settings: {...p.settings, disablePawnEmotes: e.target.checked}}))}
-                    className="w-5 h-5 accent-purple-500"
-                />
-                <span className="text-sm font-bold">Bidak polos (tanpa muka)</span>
-             </div>
-         </section>
-         
-        {/* Board Color */}
-        <section>
-            <h3 className="font-bold text-sm uppercase text-green-300 mb-2">Warna Papan</h3>
-            <div className="flex gap-4 items-center bg-black/20 p-3 rounded-lg">
-                <input type="color" value={gameState.settings.boardColor} onChange={e => setGameState(p => ({...p, settings: {...p.settings, boardColor: e.target.value}}))} className="w-10 h-10 cursor-pointer bg-transparent border-none"/>
-                <span className="opacity-50 text-sm">Klik buat ganti warna papan</span>
-            </div>
-             <div className="mt-3 bg-black/20 p-3 rounded-lg flex items-center gap-3">
-                 <label className="px-3 py-2 bg-white/10 rounded-lg cursor-pointer border border-white/10 hover:bg-white/15 text-sm font-bold">
-                     Upload background
-                     <input 
-                        type="file" 
-                        accept="image/*" 
-                        className="hidden"
-                        onChange={async (e) => {
-                            if (e.target.files && e.target.files[0]) {
-                                const base64 = await compressImage(e.target.files[0], 1200);
-                                setGameState(p => ({...p, settings: {...p.settings, boardBackground: base64}}));
-                                e.target.value = '';
-                            }
-                        }}
-                     />
-                 </label>
-                 {gameState.settings.boardBackground ? (
-                    <>
-                      <div className="w-16 h-12 rounded-md overflow-hidden border border-white/10">
-                        <div className="w-full h-full bg-cover bg-center" style={{ backgroundImage: `url(${gameState.settings.boardBackground})` }}></div>
-                      </div>
-                      <button 
-                        onClick={() => setGameState(p => ({...p, settings: {...p.settings, boardBackground: null}}))}
-                        className="text-xs text-red-300 hover:text-red-200 font-bold"
-                      >
-                        Hapus
-                      </button>
-                    </>
-                 ) : (
-                    <span className="text-xs opacity-60">Bisa pakai foto sendiri buat latar belakang papan.</span>
-                 )}
-             </div>
-        </section>
 
-         {/* Musik */}
-         <section>
-             <h3 className="font-bold text-sm uppercase text-emerald-300 mb-2">Musik Latar</h3>
-             <div className="bg-black/20 p-3 rounded-lg flex flex-col gap-3">
-                 <div className="flex items-center justify-between">
-                    <span className="text-sm">BGM</span>
-                    <button 
-                        onClick={() => toggleMusic()} 
-                        className={`px-3 py-1 rounded-lg text-xs font-bold ${musicEnabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white'}`}
-                    >
-                        {musicEnabled ? 'Mute' : 'Play'}
-                    </button>
-                 </div>
-                 <select 
-                    className="bg-black/30 border border-white/10 rounded-lg p-2 text-sm"
-                    value={gameState.settings.bgmUrl}
-                    onChange={(e) => {
-                        const url = e.target.value;
-                        setGameState(p => ({...p, settings: {...p.settings, bgmUrl: url}}));
-                        audioService.setTrack(url);
-                        if (musicEnabled) audioService.toggleMusic(true);
-                    }}
+         <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+             {(['THEME','SOUND','GAME','PLAYER'] as const).map(tab => (
+                 <button
+                   key={tab}
+                   onClick={() => setSettingsTab(tab)}
+                   className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all duration-200 ${settingsTab === tab ? 'bg-gradient-to-r from-blue-500 to-purple-500 border-blue-300 text-white shadow-[0_8px_30px_rgba(59,130,246,0.35)]' : 'bg-white/5 border-transparent text-white/70 hover:bg-white/10'}`}
                  >
-                    {BGM_PRESETS.map(p => (
-                        <option key={p.url} value={p.url}>{p.label}</option>
-                    ))}
-                 </select>
-                 <div className="flex items-center gap-3">
+                   {tab === 'THEME' ? 'Theme' : tab === 'SOUND' ? 'Sound' : tab === 'GAME' ? 'Game' : 'Player'}
+                 </button>
+             ))}
+         </div>
+         
+         {settingsTab === 'THEME' && (
+            <>
+              <section>
+                  <h3 className="font-bold text-sm uppercase text-blue-300 mb-2">Tema Visual</h3>
+                  <div className="grid grid-cols-3 md:grid-cols-4 gap-2">
+                      {Object.values(BoardTheme).map(t => (
+                          <button 
+                             key={t}
+                             onClick={() => setGameState(p => ({...p, settings: {...p.settings, theme: t}}))}
+                             className={`p-2 rounded-lg text-xs font-bold border ${gameState.settings.theme === t ? 'bg-blue-500 border-blue-400' : 'bg-black/20 border-transparent'}`}
+                          >
+                              {t}
+                          </button>
+                      ))}
+                  </div>
+              </section>
+              
+              <section>
+                  <h3 className="font-bold text-sm uppercase text-purple-300 mb-2">Gaya Bidak</h3>
+                  <div className="grid grid-cols-3 md:grid-cols-4 gap-2">
+                      {Object.values(PawnTheme).map(t => (
+                          <button 
+                             key={t}
+                             onClick={() => setGameState(p => ({...p, settings: {...p.settings, pawnTheme: t}}))}
+                             className={`p-2 rounded-lg text-xs font-bold border ${gameState.settings.pawnTheme === t ? 'bg-purple-500 border-purple-400' : 'bg-black/20 border-transparent'}`}
+                          >
+                              {t.replace('_', ' ')}
+                          </button>
+                      ))}
+                  </div>
+                  <div className="flex items-center gap-3 mt-3 bg-black/20 p-3 rounded-lg">
                      <input 
-                        type="range" min={0} max={1} step={0.01}
-                        value={gameState.settings.bgmVolume}
-                        onChange={(e) => {
-                            const vol = parseFloat(e.target.value);
-                            setGameState(p => ({...p, settings: {...p.settings, bgmVolume: vol}}));
-                            audioService.setVolume(vol);
-                        }}
-                        className="flex-1 accent-emerald-500"
+                         type="checkbox" 
+                         checked={gameState.settings.disablePawnEmotes}
+                         onChange={e => setGameState(p => ({...p, settings: {...p.settings, disablePawnEmotes: e.target.checked}}))}
+                         className="w-5 h-5 accent-purple-500"
                      />
-                     <span className="text-xs w-12 text-right opacity-60">{Math.round(gameState.settings.bgmVolume * 100)}%</span>
-                 </div>
-                 <p className="text-[11px] opacity-60">Track bebas copyright (Pixabay). Bisa dimute kapan saja.</p>
-             </div>
-         </section>
+                     <span className="text-sm font-bold">Bidak polos (tanpa muka)</span>
+                  </div>
+              </section>
+              
+              <section>
+                  <h3 className="font-bold text-sm uppercase text-green-300 mb-2">Warna Papan</h3>
+                  <div className="flex gap-4 items-center bg-black/20 p-3 rounded-lg">
+                      <input type="color" value={gameState.settings.boardColor} onChange={e => setGameState(p => ({...p, settings: {...p.settings, boardColor: e.target.value}}))} className="w-10 h-10 cursor-pointer bg-transparent border-none"/>
+                      <span className="opacity-50 text-sm">Klik buat ganti warna papan</span>
+                  </div>
+                  <div className="mt-3 bg-black/20 p-3 rounded-lg flex items-center gap-3">
+                      <label className="px-3 py-2 bg-white/10 rounded-lg cursor-pointer border border-white/10 hover:bg-white/15 text-sm font-bold">
+                          Upload background
+                          <input 
+                             type="file" 
+                             accept="image/*" 
+                             className="hidden"
+                             onChange={async (e) => {
+                                 if (e.target.files && e.target.files[0]) {
+                                const base64 = await readImageAsDataUrl(e.target.files[0]);
+                                     setGameState(p => ({...p, settings: {...p.settings, boardBackground: base64}}));
+                                     e.target.value = '';
+                                 }
+                             }}
+                          />
+                      </label>
+                      {gameState.settings.boardBackground ? (
+                         <>
+                           <div className="w-16 h-12 rounded-md overflow-hidden border border-white/10">
+                             <div className="w-full h-full bg-cover bg-center" style={{ backgroundImage: `url(${gameState.settings.boardBackground})` }}></div>
+                           </div>
+                           <button 
+                             onClick={() => setGameState(p => ({...p, settings: {...p.settings, boardBackground: null}}))}
+                             className="text-xs text-red-300 hover:text-red-200 font-bold"
+                           >
+                             Hapus
+                           </button>
+                         </>
+                      ) : (
+                         <span className="text-xs opacity-60">Bisa pakai foto sendiri buat latar belakang papan.</span>
+                      )}
+                  </div>
+              </section>
+            </>
+         )}
 
-         {/* Rules */}
-         <section>
-             <h3 className="font-bold text-sm uppercase text-amber-300 mb-2">Aturan Main</h3>
-             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                 <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
-                     <span className="text-sm">Boleh bunuh bidak numpuk</span>
-                     <input type="checkbox" checked={gameState.settings.allowKillStacked} onChange={e => setGameState(p => ({...p, settings: {...p.settings, allowKillStacked: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
-                 </div>
-                 <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
-                     <span className="text-sm">Batasin 3x dapet enam</span>
-                     <input type="checkbox" checked={gameState.settings.limitTripleSix} onChange={e => setGameState(p => ({...p, settings: {...p.settings, limitTripleSix: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
-                 </div>
-                 <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
-                     <span className="text-sm">Dapet 6 lempar lagi</span>
-                     <input type="checkbox" checked={gameState.settings.sixMoreTurn} onChange={e => setGameState(p => ({...p, settings: {...p.settings, sixMoreTurn: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
-                 </div>
-             </div>
-             
-             {/* Sliders */}
-             <div className="mt-3 space-y-3 bg-black/10 p-4 rounded-xl">
-                 <div>
-                     <div className="flex justify-between text-xs mb-1"><span>Durasi Beku</span> <b>{gameState.settings.freezeDuration} giliran</b></div>
-                     <input type="range" min="1" max="5" value={gameState.settings.freezeDuration} onChange={e => setGameState(p => ({...p, settings: {...p.settings, freezeDuration: parseInt(e.target.value)}}))} className="w-full accent-cyan-400" />
-                 </div>
-                 <div>
-                     <div className="flex justify-between text-xs mb-1"><span>Boost Roket</span> <b>{gameState.settings.rocketMin}-{gameState.settings.rocketMax} langkah</b></div>
-                     <div className="flex gap-2">
-                        <input type="number" min="1" max="10" value={gameState.settings.rocketMin} onChange={e => setGameState(p => ({...p, settings: {...p.settings, rocketMin: parseInt(e.target.value)}}))} className="w-16 bg-black/30 rounded px-2 py-1 text-xs" />
-                        <span className="opacity-50">-</span>
-                        <input type="number" min="1" max="10" value={gameState.settings.rocketMax} onChange={e => setGameState(p => ({...p, settings: {...p.settings, rocketMax: parseInt(e.target.value)}}))} className="w-16 bg-black/30 rounded px-2 py-1 text-xs" />
+         {settingsTab === 'SOUND' && (
+            <section>
+                <h3 className="font-bold text-sm uppercase text-emerald-300 mb-2">Musik Latar</h3>
+                <div className="bg-black/20 p-3 rounded-lg flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                       <span className="text-sm">BGM</span>
+                       <button 
+                           onClick={() => toggleMusic()} 
+                           className={`px-3 py-1 rounded-lg text-xs font-bold ${musicEnabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white'}`}
+                       >
+                           {musicEnabled ? 'Mute' : 'Play'}
+                       </button>
+                    </div>
+                    <select 
+                       className="bg-black/30 border border-white/10 rounded-lg p-2 text-sm"
+                       value={gameState.settings.bgmUrl}
+                       onChange={(e) => {
+                           const url = e.target.value;
+                           setGameState(p => ({...p, settings: {...p.settings, bgmUrl: url}}));
+                           audioService.setTrack(url);
+                           if (musicEnabled) audioService.toggleMusic(true);
+                       }}
+                    >
+                       {[gameState.settings.bgmCustomName ? {label: gameState.settings.bgmCustomName, url: gameState.settings.bgmUrl} : null, ...BGM_PRESETS].filter(Boolean).map(p => (
+                           <option key={(p as any).url} value={(p as any).url}>{(p as any).label}</option>
+                       ))}
+                    </select>
+                    <div className="flex items-center gap-3">
+                        <input 
+                           type="range" min={0} max={0.3} step={0.01}
+                           value={gameState.settings.bgmVolume}
+                           onChange={(e) => {
+                               const vol = parseFloat(e.target.value);
+                               setGameState(p => ({...p, settings: {...p.settings, bgmVolume: vol}}));
+                               audioService.setVolume(vol);
+                           }}
+                           className="flex-1 accent-emerald-500"
+                        />
+                        <span className="text-xs w-12 text-right opacity-60">{Math.round(gameState.settings.bgmVolume * 100)}%</span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[11px] opacity-60">
+                        <span>Remote track kadang 403/CORS. Gunakan Chip Loop atau upload file sendiri.</span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <label className="px-3 py-2 bg-white/10 rounded-lg cursor-pointer border border-white/10 hover:bg-white/15 text-xs font-bold">
+                            Upload audio
+                            <input 
+                               type="file" 
+                               accept="audio/*" 
+                               className="hidden"
+                               onChange={async (e) => {
+                                   if (e.target.files && e.target.files[0]) {
+                                       const base64 = await readAudioAsDataUrl(e.target.files[0]);
+                                       const label = e.target.files[0].name || 'Custom Audio';
+                                       setGameState(p => ({...p, settings: {...p.settings, bgmUrl: base64, bgmCustomName: label}}));
+                                       audioService.setTrack(base64);
+                                       if (musicEnabled) audioService.toggleMusic(true);
+                                       e.target.value = '';
+                                   }
+                               }}
+                            />
+                        </label>
+                        {gameState.settings.bgmCustomName && (
+                            <button 
+                                onClick={() => setGameState(p => ({...p, settings: {...p.settings, bgmCustomName: null, bgmUrl: 'generated'}}))}
+                                className="text-xs text-red-300 hover:text-red-200 font-bold"
+                            >
+                                Hapus custom
+                            </button>
+                        )}
+                    </div>
+                    <p className="text-[11px] opacity-60">Chip Loop/offline tetap jalan tanpa internet.</p>
+                </div>
+            </section>
+         )}
+
+         {settingsTab === 'GAME' && (
+            <>
+             <section>
+                 <h3 className="font-bold text-sm uppercase text-amber-300 mb-2">Aturan Main</h3>
+                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                         <span className="text-sm">Boleh bunuh bidak numpuk</span>
+                         <input type="checkbox" checked={gameState.settings.allowKillStacked} onChange={e => setGameState(p => ({...p, settings: {...p.settings, allowKillStacked: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
+                     </div>
+                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                         <span className="text-sm">Batasin 3x dapet enam</span>
+                         <input type="checkbox" checked={gameState.settings.limitTripleSix} onChange={e => setGameState(p => ({...p, settings: {...p.settings, limitTripleSix: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
+                     </div>
+                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                         <span className="text-sm">Dapet 6 lempar lagi</span>
+                         <input type="checkbox" checked={gameState.settings.sixMoreTurn} onChange={e => setGameState(p => ({...p, settings: {...p.settings, sixMoreTurn: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
                      </div>
                  </div>
-             </div>
-         </section>
-         
-         {/* PowerUps */}
-         <section>
-             <h3 className="font-bold text-sm uppercase text-red-300 mb-2">Power-Up</h3>
-             <div className="grid grid-cols-4 md:grid-cols-6 gap-2">
-                 {Object.values(PowerUpType).map(type => (
-                     <button 
-                        key={type}
-                        onClick={() => togglePowerUp(type)}
-                        className={`flex flex-col items-center justify-center p-2 rounded-lg border ${gameState.settings.activePowerUps.includes(type) ? 'bg-red-500/20 border-red-500' : 'bg-black/20 border-transparent opacity-50'}`}
-                     >
-                         <span className="text-xl">{POWERUP_ICONS[type]}</span>
-                     </button>
-                 ))}
-             </div>
-             <div className="mt-4 p-4 bg-black/30 rounded-xl max-h-40 overflow-y-auto custom-scrollbar">
-                 <h4 className="font-bold text-xs mb-2 opacity-70">PANDUAN</h4>
-                 <div className="space-y-2">
-                     {Object.entries(POWERUP_DESCRIPTIONS).map(([k, v]) => (
-                         <div key={k} className="flex gap-2 text-xs opacity-80">
-                             <span>{POWERUP_ICONS[k as PowerUpType]}</span>
-                             <span>{v}</span>
+                 
+                 <div className="mt-3 space-y-3 bg-black/10 p-4 rounded-xl">
+                     <div>
+                         <div className="flex justify-between text-xs mb-1"><span>Durasi Beku</span> <b>{gameState.settings.freezeDuration} giliran</b></div>
+                         <input type="range" min="1" max="5" value={gameState.settings.freezeDuration} onChange={e => setGameState(p => ({...p, settings: {...p.settings, freezeDuration: parseInt(e.target.value)}}))} className="w-full accent-cyan-400" />
+                     </div>
+                     <div>
+                         <div className="flex justify-between text-xs mb-1"><span>Boost Roket</span> <b>{gameState.settings.rocketMin}-{gameState.settings.rocketMax} langkah</b></div>
+                         <div className="flex gap-2">
+                            <input type="number" min="1" max="10" value={gameState.settings.rocketMin} onChange={e => setGameState(p => ({...p, settings: {...p.settings, rocketMin: parseInt(e.target.value)}}))} className="w-16 bg-black/30 rounded px-2 py-1 text-xs" />
+                            <span className="opacity-50">-</span>
+                            <input type="number" min="1" max="10" value={gameState.settings.rocketMax} onChange={e => setGameState(p => ({...p, settings: {...p.settings, rocketMax: parseInt(e.target.value)}}))} className="w-16 bg-black/30 rounded px-2 py-1 text-xs" />
                          </div>
+                     </div>
+                 </div>
+             </section>
+             
+             <section>
+                 <h3 className="font-bold text-sm uppercase text-red-300 mb-2">Power-Up</h3>
+                 <div className="grid grid-cols-4 md:grid-cols-6 gap-2">
+                     {Object.values(PowerUpType).map(type => (
+                         <button 
+                            key={type}
+                            onClick={() => togglePowerUp(type)}
+                            className={`flex flex-col items-center justify-center p-2 rounded-lg border ${gameState.settings.activePowerUps.includes(type) ? 'bg-red-500/20 border-red-500' : 'bg-black/20 border-transparent opacity-50'}`}
+                         >
+                             <span className="text-xl">{POWERUP_ICONS[type]}</span>
+                         </button>
                      ))}
                  </div>
-             </div>
-         </section>
+                 <div className="mt-4 p-4 bg-black/30 rounded-xl max-h-40 overflow-y-auto custom-scrollbar">
+                     <h4 className="font-bold text-xs mb-2 opacity-70">PANDUAN</h4>
+                     <div className="space-y-2">
+                         {Object.entries(POWERUP_DESCRIPTIONS).map(([k, v]) => (
+                             <div key={k} className="flex gap-2 text-xs opacity-80">
+                                 <span>{POWERUP_ICONS[k as PowerUpType]}</span>
+                                 <span>{v}</span>
+                             </div>
+                         ))}
+                     </div>
+                 </div>
+             </section>
+            </>
+         )}
+
+         {settingsTab === 'PLAYER' && (
+            <section className="bg-black/10 rounded-xl p-4 flex flex-col gap-3">
+                <h3 className="font-bold text-sm uppercase text-pink-300">Pemain</h3>
+                <p className="text-sm opacity-70">Edit nama/warna/emote pemain di menu khusus.</p>
+                <button 
+                    onClick={() => setMenuView('PLAYERS')}
+                    className="px-4 py-2 rounded-lg bg-pink-500 text-black font-bold hover:bg-pink-400"
+                >
+                    Buka Pengaturan Pemain
+                </button>
+            </section>
+         )}
      </div>
   );
 
@@ -1236,6 +1677,9 @@ const App: React.FC = () => {
                  <button onClick={toggleFullscreen} className="w-10 h-10 bg-black/40 backdrop-blur rounded-full flex items-center justify-center hover:bg-black/60">⛶</button>
                  <button onClick={() => setShowLog(!showLog)} className="w-10 h-10 bg-black/40 backdrop-blur rounded-full flex items-center justify-center hover:bg-black/60">📝</button>
                  <button onClick={() => setShowPauseMenu(true)} className="w-10 h-10 bg-black/40 backdrop-blur rounded-full flex items-center justify-center hover:bg-black/60">☰</button>
+                 <button onClick={toggleAutoPlay} className={`w-12 h-10 rounded-full flex items-center justify-center text-xs font-bold ${autoPlay === 'DEMO' ? 'bg-amber-500 text-black' : 'bg-black/40 text-white'} hover:bg-amber-400`}>
+                    {autoPlay === 'DEMO' ? 'AUTO' : 'AUTO?'}
+                 </button>
              </div>
 
              {/* NOTIFICATION TOAST */}
@@ -1291,6 +1735,43 @@ const App: React.FC = () => {
                     theme={gameState.settings.theme}
                     currentPlayerIndex={gameState.currentPlayerIndex}
                  />
+                 {/* Cameo overlay */}
+                 <AnimatePresence>
+                   {boardCameo && (() => {
+                        const moodAnim = boardCameo.mood === 'sad'
+                          ? { initial: { opacity: 0, y: 20, scale: 0.9, rotate: -3 }, animate: { opacity: 1, y: [20, 0, 5], scale: [0.9, 1, 0.95], rotate: [-6, -2, -4] }, exit: { opacity: 0, y: -10, scale: 0.8 } }
+                          : boardCameo.mood === 'mad'
+                          ? { initial: { opacity: 0, x: -10, scale: 0.9, rotate: -8 }, animate: { opacity: 1, x: [ -10, 8, -6, 6, 0 ], scale: [0.9, 1.02, 1], rotate: [-8, 8, -6, 0] }, exit: { opacity: 0, scale: 0.8 } }
+                          : { initial: { opacity: 0, scale: 0.7, y: 20 }, animate: { opacity: 1, scale: [0.7, 1.05, 1], y: [20, 0, -4] }, exit: { opacity: 0, scale: 0.6, y: -10 } };
+                        return (
+                          <motion.div 
+                            key={boardCameo.key}
+                            initial={moodAnim.initial}
+                            animate={moodAnim.animate}
+                            exit={moodAnim.exit}
+                            transition={{ duration: 0.55, ease: 'easeOut' }}
+                            className="absolute pointer-events-none z-[999]"
+                            style={{
+                                width: '39vmin',
+                                height: '39vmin',
+                                ...(boardCameo.side === 0 ? { left: '-12%', bottom: '10%' } :
+                                    boardCameo.side === 1 ? { left: '-12%', top: '10%' } :
+                                    boardCameo.side === 2 ? { right: '-12%', top: '10%' } :
+                                    { right: '-12%', bottom: '10%' }),
+                                transform: boardCameo.side % 2 === 0 ? 'rotate(-6deg)' : 'rotate(6deg)'
+                            }}
+                          >
+                              <img 
+                                src={boardCameo.img} 
+                            className="w-full h-full object-contain drop-shadow-[0_15px_25px_rgba(0,0,0,0.5)]"
+                          />
+                          <div className="absolute -top-6 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/70 text-xs font-bold uppercase tracking-wide border border-white/20 shadow">
+                              {boardCameo.label}
+                          </div>
+                        </motion.div>
+                        );
+                   })()}
+                 </AnimatePresence>
                  
                  {/* PAWNS LAYER */}
                  <div className="absolute inset-0 pointer-events-none">
@@ -1303,9 +1784,10 @@ const App: React.FC = () => {
                              // Move Logic Check (Computed locally to avoid deep rerenders, but kept simple)
                              let moveable = false;
                              if (gameState.currentPlayerIndex === pIdx && gameState.waitingForMove && gameState.diceValue && !isAnimating) {
-                                  if (player.pawnEffects[pawnIdx].frozenTurns === 0) {
-                                      if (player.isReversed) {
-                                          if (step > 0 && step < 56) moveable = true;
+                                 if (player.pawnEffects[pawnIdx].frozenTurns === 0) {
+                                     if (player.isReversed) {
+                                          if (step === -1) moveable = gameState.diceValue === 6;
+                                          else if (step > 0 && step < 56) moveable = true;
                                       } else {
                                           if (step === -1) moveable = gameState.diceValue === 6;
                                           else moveable = (step + gameState.diceValue) <= 56;
@@ -1384,6 +1866,15 @@ const App: React.FC = () => {
                           <span>Mode Dadu</span>
                           <button onClick={() => setDiceMode(m => m === 'AUTO' ? 'MANUAL' : 'AUTO')} className="font-bold text-amber-400">{diceMode}</button>
                       </div>
+                      <div className="flex justify-between items-center bg-white/5 p-4 rounded-xl">
+                          <span>Auto Play Demo</span>
+                          <button 
+                             onClick={() => setAutoPlay(a => a === 'OFF' ? 'DEMO' : 'OFF')} 
+                             className="font-bold text-amber-400"
+                          >
+                             {autoPlay === 'OFF' ? 'OFF' : 'DEMO'}
+                          </button>
+                      </div>
                       <div className="bg-white/5 p-4 rounded-xl text-left">
                           <h4 className="font-bold text-sm mb-2 opacity-50">RULES CEPET</h4>
                           <div className="text-xs space-y-1 opacity-70">
@@ -1420,14 +1911,42 @@ const App: React.FC = () => {
           </motion.div>
       )}
 
-          {gameState.winner && (
-              <div className="absolute inset-0 z-[100] bg-black/90 flex flex-col items-center justify-center gap-6 animate-in fade-in duration-1000">
-              <h1 className="text-6xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-amber-600 drop-shadow-lg">MENANG!</h1>
-              <div className="text-4xl font-bold text-white">{gameState.winner.name} menang!</div>
-              <div className="text-xl opacity-70">Total kill: {gameState.winner.stats.kills}</div>
-              <button onClick={() => setMenuView('MAIN')} className="mt-8 px-8 py-3 bg-white text-black font-bold rounded-full hover:scale-105 transition">Balik ke Menu</button>
+      {gameState.winner && (() => {
+          const sorted = [...gameState.players].sort((a,b) => a.rank - b.rank);
+          const maxRank = Math.max(...sorted.map(p => p.rank));
+          const winners = sorted.filter(p => p.rank > 0 && p.rank <= 3);
+          const loser = sorted.find(p => p.rank === maxRank);
+          const getCameo = (p: Player, mood: 'idle'|'happy'|'sad'|'mad'|'boss') => {
+              const idxMap = { idle:0, happy:1, sad:2, mad:3, boss:4 };
+              const arr = p.emotes.cameos || [];
+              return arr[idxMap[mood]] || null;
+          };
+          const cameoBlock = (p: Player, mood: 'idle'|'happy'|'sad'|'mad'|'boss', label: string) => {
+              const img = getCameo(p, mood);
+              const fallback = mood === 'sad' ? '😢' : '😎';
+              return (
+                <div key={`${p.id}-${mood}`} className="flex flex-col items-center gap-2">
+                    <div className="w-32 h-32 border-2 border-white/20 rounded-2xl bg-black/30 flex items-center justify-center overflow-hidden">
+                        {img ? <img src={img} className="w-full h-full object-contain" /> : <span className="text-4xl">{fallback}</span>}
+                    </div>
+                    <div className="text-sm uppercase tracking-wide text-white/80">{label}</div>
+                </div>
+              );
+          };
+          return (
+          <div className="absolute inset-0 z-[100] bg-black/90 flex flex-col items-center justify-center gap-6 animate-in fade-in duration-1000">
+              <h1 className="text-6xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-amber-600 drop-shadow-lg">GAME SELESAI</h1>
+              <div className="flex gap-6">
+                  {winners.map((p, i) => cameoBlock(p, 'boss', `#${p.rank} ${p.name}`))}
               </div>
-          )}
+              {loser && cameoBlock(loser, 'sad', `Kalah: ${loser.name}`)}
+              <div className="flex gap-4 mt-4">
+                  <button onClick={handleRestart} className="px-6 py-2 bg-emerald-500 text-black font-bold rounded-full hover:scale-105 transition">Rematch</button>
+                  <button onClick={handleQuit} className="px-6 py-2 bg-white text-black font-bold rounded-full hover:scale-105 transition">Main Menu</button>
+              </div>
+          </div>
+          );
+      })()}
     </div>
   );
 };
