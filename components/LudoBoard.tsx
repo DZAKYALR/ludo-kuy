@@ -1,7 +1,8 @@
 
 import React, { useMemo } from 'react';
+import { motion } from 'framer-motion';
 import { Player, PowerUpType, BoardTheme } from '../types';
-import { POWERUP_ICONS, BASE_PATH_COORDS } from '../constants';
+import { POWERUP_ICONS, BASE_PATH_COORDS, SAFE_SPOTS_INDICES } from '../constants';
 
 interface LudoBoardProps {
   players: Player[];
@@ -12,64 +13,64 @@ interface LudoBoardProps {
 }
 
 const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '#ffffff', theme = BoardTheme.CLASSIC, currentPlayerIndex }) => {
-<<<<<<< ours
-=======
-  // Motion recipes per power-up to make them feel alive/legible
-  const powerUpAnimations: Record<PowerUpType, any> = {
+  const calmTimes = [0, 0.5, 0.65, 0.8, 0.92, 1];
+  const calmDuration = 4;
+
+  // Motion recipes per power-up to make them feel alive/legible with ~2s idle breathing then action
+const powerUpAnimations: Record<PowerUpType, any> = {
     [PowerUpType.MAGNET]: {
-        animate: { x: [-4, 4, -2, 2, 0], scale: [1, 1.08, 0.98, 1.05, 1], rotate: [0, -8, 0, 8, 0], textShadow: ['0 0 4px rgba(0,0,0,0.6)', '0 0 10px rgba(148,163,184,0.8)', '0 0 4px rgba(0,0,0,0.6)'] },
-        transition: { repeat: Infinity, duration: 1.6, ease: 'easeInOut' }
+        animate: { x: [0, 0, 0, -4, 4, 0], scale: [1, 1.01, 1, 1.08, 0.99, 1], rotate: [0, 0.5, -0.5, -8, 8, 0], textShadow: ['0 0 2px rgba(0,0,0,0.5)', '0 0 3px rgba(0,0,0,0.5)', '0 0 2px rgba(0,0,0,0.5)', '0 0 10px rgba(148,163,184,0.8)', '0 0 2px rgba(0,0,0,0.5)'] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.SHIELD]: {
-        animate: { scale: [1, 1.12, 1], filter: ['drop-shadow(0 0 2px rgba(255,255,255,0.4))', 'drop-shadow(0 0 10px rgba(59,130,246,0.8))', 'drop-shadow(0 0 2px rgba(255,255,255,0.4))'] },
-        transition: { repeat: Infinity, duration: 1.8, ease: 'easeInOut' }
+        animate: { scale: [1, 1.02, 1, 1.12, 1.02, 1], filter: ['drop-shadow(0 0 2px rgba(255,255,255,0.4))', 'drop-shadow(0 0 3px rgba(59,130,246,0.4))', 'drop-shadow(0 0 2px rgba(255,255,255,0.4))', 'drop-shadow(0 0 10px rgba(59,130,246,0.8))', 'drop-shadow(0 0 2px rgba(255,255,255,0.4))', 'drop-shadow(0 0 3px rgba(59,130,246,0.4))'] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.TRAP]: {
-        animate: { y: [0, -3, 0, -2, 0], opacity: [1, 0.6, 1, 0.7, 1] },
-        transition: { repeat: Infinity, duration: 1.5, ease: 'easeInOut' }
+        animate: { y: [0, -1, 0, -3, 0, 0], opacity: [1, 0.97, 0.94, 0.6, 1, 0.95] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.DOUBLE]: {
-        animate: { rotate: [0, -8, 8, -8, 8, 0], scale: [1, 1.05, 1, 1.08, 1], x: [0, 2, -2, 3, -3, 0] },
-        transition: { repeat: Infinity, duration: 1.2, ease: 'easeInOut' }
+        animate: { rotate: [0, 0, -8, 8, -8, 0], scale: [1, 1.02, 1, 1.08, 1, 1], x: [0, 0, 2, -2, 3, 0] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.SWAP]: {
-        animate: { rotate: [0, 180, 360], scale: [1, 0.9, 1], y: [0, -4, 0] },
-        transition: { repeat: Infinity, duration: 1.4, ease: 'easeInOut' }
+        animate: { rotate: [0, 0, 0, 180, 360, 0], scale: [1, 1.01, 0.98, 0.9, 1, 1], y: [0, 0, 0, -4, 0, 0] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.DICE_PLUS]: {
         initial: { rotateX: 0, rotateY: 0 },
-        animate: { rotateX: [0, 360], rotateY: [0, 360] },
-        transition: { repeat: Infinity, duration: 1.6, ease: 'easeInOut' },
+        animate: { rotateX: [0, 0, 0, 360], rotateY: [0, 0, 0, 360], scale: [1, 1.02, 1, 1.02] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: [0, 0.6, 0.75, 1] },
         style: { display: 'inline-block', transformStyle: 'preserve-3d' }
     },
     [PowerUpType.TELEPORT]: {
-        animate: { scale: [1, 1.15, 0.95, 1.1, 1], rotate: [0, -6, 6, -6, 6, 0], filter: ['drop-shadow(0 0 4px rgba(99,102,241,0.4))', 'drop-shadow(0 0 14px rgba(99,102,241,0.9))', 'drop-shadow(0 0 4px rgba(99,102,241,0.4))'] },
-        transition: { repeat: Infinity, duration: 1.7, ease: 'easeInOut' }
+        animate: { scale: [1, 1.02, 1, 1.15, 0.95, 1.1], rotate: [0, 0, 0, -6, 6, 0], filter: ['drop-shadow(0 0 2px rgba(99,102,241,0.4))', 'drop-shadow(0 0 4px rgba(99,102,241,0.5))', 'drop-shadow(0 0 2px rgba(99,102,241,0.4))', 'drop-shadow(0 0 12px rgba(99,102,241,0.8))', 'drop-shadow(0 0 2px rgba(99,102,241,0.4))', 'drop-shadow(0 0 3px rgba(99,102,241,0.5))'] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.SHIELD_BREAKER]: {
-        animate: { rotate: [0, -35, 0, -25, 0], y: [0, -6, -2, -4, 0] },
-        transition: { repeat: Infinity, duration: 1.1, ease: 'easeInOut' }
+        animate: { rotate: [0, 0, 0, -35, 0, -25], y: [0, 0, 0, -6, -2, -4] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.REVERSE]: {
-        animate: { x: [0, -5, 5, -5, 5, 0], scale: [1, 1.05, 0.98, 1.05, 1] },
-        transition: { repeat: Infinity, duration: 1.3, ease: 'easeInOut' }
+        animate: { x: [0, 0, 0, -6, 6, 0], scale: [1, 1.01, 1, 1.07, 1, 1], rotate: [0, 0, 0, -12, 12, 0] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.EXTRA_KILL]: {
-        animate: { y: [0, -8, 0, -5, 0], scale: [1, 1.15, 1, 1.08, 1], rotate: [0, -10, 10, -8, 8, 0] },
-        transition: { repeat: Infinity, duration: 1.2, ease: 'easeInOut' }
+        animate: { y: [0, 0, 0, -8, 0, -5], scale: [1, 1.02, 1, 1.15, 1, 1.08], rotate: [0, 0, 0, -10, 10, 0] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     },
     [PowerUpType.ROCKET]: {
-        animate: { y: [0, -10, 0], x: [0, 2, 0], scale: [1, 1.05, 1] },
-        transition: { repeat: Infinity, duration: 1, ease: 'easeOut' }
+        animate: { y: [0, 0, 0, -10, 0, 0], x: [0, 0, 0, 2, 0, 0], scale: [1, 1.01, 1, 1.05, 1, 1] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeOut', times: calmTimes }
     },
     [PowerUpType.SAFE_BOOST]: {
-        animate: { scale: [1, 1.25, 0.95, 1.2, 1], opacity: [0.8, 1, 0.9, 1, 0.85], rotate: [0, -10, 10, -6, 6, 0] },
-        transition: { repeat: Infinity, duration: 1.5, ease: 'easeInOut' }
+        animate: { scale: [1, 1.02, 1, 1.2, 1.05, 1], opacity: [0.9, 0.98, 0.95, 1, 0.95, 0.92], rotate: [0, 0, 0, -10, 10, 0] },
+        transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes }
     }
   };
   // Default fallback pulse
-  const defaultPowerUpAnimation = { animate: { scale: [1, 1.05, 1], opacity: [0.9, 1, 0.9] }, transition: { repeat: Infinity, duration: 1.4, ease: 'easeInOut' } };
->>>>>>> theirs
+  const defaultPowerUpAnimation = { animate: { scale: [1, 1.02, 1, 1.05, 1.02, 1], opacity: [0.9, 0.97, 0.95, 1, 0.96, 0.93] }, transition: { repeat: Infinity, duration: calmDuration, ease: 'easeInOut', times: calmTimes } };
   
   // --- THEME ENGINE ---
   const styles = useMemo(() => {
@@ -173,6 +174,7 @@ const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '
       const map: Record<string, {icon: string, type: PowerUpType}> = {};
       Object.keys(powerUps).forEach(key => {
           const idx = parseInt(key);
+          if (SAFE_SPOTS_INDICES.includes(idx)) return; // never render on safe zones
           const coord = BASE_PATH_COORDS[idx];
           if (coord) {
               map[`${coord.x},${coord.y}`] = { icon: POWERUP_ICONS[powerUps[idx]], type: powerUps[idx] };
@@ -240,28 +242,25 @@ const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '
         if (!content) {
             const pObj = powerUpMap[`${x},${y}`];
             if (pObj) {
-                let animClass = "";
-                switch (pObj.type) {
-                    case PowerUpType.MAGNET:
-                    case PowerUpType.TELEPORT:
-                    case PowerUpType.REVERSE:
-                        animClass = "animate-spin-slow"; 
-                        break;
-                    case PowerUpType.ROCKET:
-                    case PowerUpType.DICE_PLUS:
-                    case PowerUpType.SAFE_BOOST:
-                    case PowerUpType.EXTRA_KILL:
-                        animClass = "animate-bounce"; 
-                        break;
-                    case PowerUpType.SHIELD_BREAKER:
-                        animClass = "animate-ping"; 
-                        break;
-                    default:
-                        animClass = "animate-pulse"; 
-                        break;
-                }
-
-                content = <span className={`text-2xl filter drop-shadow-md z-10 select-none ${animClass}`}>{pObj.icon}</span>;
+                const motionCfg = powerUpAnimations[pObj.type] || defaultPowerUpAnimation;
+                const phase = (((x + 1) * 13 + (y + 3) * 7 + pObj.type.length * 5) % 20) / 10; // up to ~2s stagger
+                const repeatJitter = (((x + 5) * (y + 2) + pObj.type.length * 11) % 10) / 50; // up to ~0.2s
+                const mergedTransition = {
+                    ...(motionCfg.transition || {}),
+                    delay: (motionCfg.transition?.delay || 0) + phase,
+                    repeatDelay: (motionCfg.transition?.repeatDelay || 0) + repeatJitter
+                };
+                content = (
+                    <motion.span 
+                        initial={motionCfg.initial}
+                        animate={motionCfg.animate}
+                        transition={mergedTransition}
+                        className={`text-2xl filter drop-shadow-md z-10 select-none ${motionCfg.className || ''}`}
+                        style={motionCfg.style}
+                    >
+                        {pObj.icon}
+                    </motion.span>
+                );
                 customClass = styles.powerUpCell;
                 cellStyle = {}; 
             } else {

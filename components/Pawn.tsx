@@ -27,6 +27,8 @@ interface PawnProps {
   isAttacking?: boolean;
 }
 
+type IdleAction = 'breathing' | 'jump' | 'shimmy' | 'float' | 'warp' | 'wave' | 'peek' | 'look';
+
 const Pawn: React.FC<PawnProps> = ({ 
   playerIndex, 
   pawnIndex,
@@ -46,7 +48,7 @@ const Pawn: React.FC<PawnProps> = ({
 }) => {
   const [prevStep, setPrevStep] = useState(stepIndex);
   const [isKilled, setIsKilled] = useState(false);
-  const [idleAction, setIdleAction] = useState<'breathing' | 'jump' | 'shimmy'>('breathing');
+  const [idleAction, setIdleAction] = useState<IdleAction>('breathing');
   
   const isFrozen = frozenTurns > 0;
 
@@ -57,17 +59,14 @@ const Pawn: React.FC<PawnProps> = ({
     
     const timeout = setTimeout(() => {
         const loop = setInterval(() => {
-            // 20% chance to do something special, otherwise breathe
-            const rand = Math.random();
-            if (rand > 0.8) {
-                // Removed 'twist' and 'backflip' as requested to avoid ugly image flipping
-                const actions: ('jump' | 'shimmy')[] = ['jump', 'shimmy'];
+            if (Math.random() > 0.6) {
+                const actions: IdleAction[] = ['jump', 'shimmy', 'float', 'warp', 'wave', 'peek', 'look'];
                 const nextAction = actions[Math.floor(Math.random() * actions.length)];
                 setIdleAction(nextAction);
-                // Reset to breathing after animation completes (approx 1.5s)
-                setTimeout(() => setIdleAction('breathing'), 1500);
+                const resetDelay = nextAction === 'float' ? 1800 : 1500;
+                setTimeout(() => setIdleAction('breathing'), resetDelay);
             }
-        }, 3000 + Math.random() * 4000); // Check every 3-7 seconds
+        }, 2400 + Math.random() * 2600); // Check every ~2.4-5s
 
         return () => clearInterval(loop);
     }, initialDelay);
@@ -156,15 +155,15 @@ const Pawn: React.FC<PawnProps> = ({
   const aliveVariants: Variants = {
       breathing: {
           scale: [1, 1.05, 1],
-          y: 0,
-          rotateY: 0,
-          rotate: 0,
-          transition: { repeat: Infinity, duration: 2.5, ease: "easeInOut" }
+          y: [0, -3, 2, -2, 0],
+          rotate: [0, 1, -1, 1, 0],
+          transition: { repeat: Infinity, duration: 2.6, ease: "easeInOut" }
       },
       jump: {
-          y: [0, -10, 0, -5, 0],
+          x: [0, 3, -2, 2, 0],
+          y: [0, -12, 0, -6, 0],
           scale: [1, 1.1, 1],
-          transition: { duration: 0.8, ease: "easeOut" }
+          transition: { duration: 0.9, ease: "easeOut" }
       },
       attack: {
           y: [0, -40, 0],
@@ -172,17 +171,50 @@ const Pawn: React.FC<PawnProps> = ({
           transition: { duration: 0.4, type: "spring" }
       },
       shimmy: {
-          rotate: [0, -5, 5, -5, 5, 0],
-          transition: { duration: 0.8, ease: "easeInOut" }
+          x: [0, -4, 4, -6, 6, 0],
+          rotate: [0, -6, 6, -5, 5, 0],
+          transition: { duration: 1.1, ease: "easeInOut" }
+      },
+      float: {
+          x: [0, 4, -3, 3, -2, 0],
+          y: [0, -8, 1, -6, 2, 0],
+          scale: [1, 1.03, 0.98, 1.02, 1],
+          rotate: [0, -2, 2, -1, 1, 0],
+          transition: { duration: 1.8, ease: "easeInOut" }
+      },
+      warp: {
+          y: [0, -14, 0, -10, 0],
+          scale: [1, 1.08, 0.94, 1.05, 1],
+          rotate: [0, 3, -3, 2, 0],
+          transition: { duration: 1.2, ease: "easeInOut" }
+      },
+      wave: {
+          x: [0, -4, 4, -5, 5, 0],
+          y: [0, -2, -2, 0, 0, 0],
+          rotate: [0, -6, 6, -5, 5, 0],
+          transition: { duration: 1.4, ease: "easeInOut" }
+      },
+      peek: {
+          y: [0, -6, -2, 0, -3, 0],
+          scale: [1, 1.04, 1, 1.02, 1, 1],
+          rotate: [0, -4, 4, -2, 2, 0],
+          transition: { duration: 1.3, ease: "easeInOut" }
+      },
+      look: {
+          x: [0, -3, 3, -2, 2, 0],
+          rotate: [0, -8, 8, -5, 5, 0],
+          scale: [1, 1.02, 1, 1.01, 1, 1],
+          transition: { duration: 1.5, ease: "easeInOut" }
       },
       won: {
-          // High energy dance
-          y: [0, -20, 0, -10, 0], 
-          rotate: [0, -15, 15, -10, 10, 0],
-          scale: [1, 1.2, 0.9, 1.1, 1],
+          // Loose two-step dance for a natural celebration
+          x: [0, -8, 8, -6, 6, 0],
+          y: [0, -12, -8, -10, -6, 0], 
+          rotate: [0, -10, 10, -8, 8, 0],
+          scale: [1, 1.08, 1.02, 1.06, 1.02, 1],
           transition: { 
               repeat: Infinity, 
-              duration: 1.5, 
+              duration: 1.8, 
               ease: "easeInOut" 
           }
       },

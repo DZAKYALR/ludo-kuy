@@ -75,6 +75,9 @@ export interface GameSettings {
   sixMoreTurn: boolean; // NEW: Roll again on 6
   activePowerUps: PowerUpType[]; 
   boardColor: string;
+  boardBackground: string | null;
+  bgmUrl: string;
+  bgmVolume: number;
   allowKillStacked: boolean;
   theme: BoardTheme;
   pawnTheme: PawnTheme;

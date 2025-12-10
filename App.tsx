@@ -14,7 +14,7 @@ type MenuView = 'MAIN' | 'SETUP' | 'PLAYERS' | 'LEADERBOARD' | 'SETTINGS';
 type PauseTab = 'MENU' | 'SETTINGS' | 'PLAYERS';
 
 // Helper to compress images for local storage
-const compressImage = (file: File): Promise<string> => {
+const compressImage = (file: File, targetWidth: number = 150): Promise<string> => {
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.readAsDataURL(file);
@@ -23,8 +23,8 @@ const compressImage = (file: File): Promise<string> => {
             img.src = event.target?.result as string;
             img.onload = () => {
                 const elem = document.createElement('canvas');
-                const scaleFactor = 150 / img.width; // Max width 150px
-                elem.width = 150;
+                const scaleFactor = targetWidth / img.width; // Max width configurable
+                elem.width = targetWidth;
                 elem.height = img.height * scaleFactor;
                 const ctx = elem.getContext('2d');
                 ctx?.drawImage(img, 0, 0, elem.width, elem.height);
@@ -49,6 +49,12 @@ const EMOTE_LABELS: Record<string, string> = {
 };
 
 const App: React.FC = () => {
+  const BGM_PRESETS = [
+    { label: 'Arcade Waves', url: 'https://cdn.pixabay.com/audio/2022/03/15/audio_5c6de708fd.mp3' },
+    { label: 'Synth Chill', url: 'https://cdn.pixabay.com/audio/2022/03/14/audio_7e2760ad0c.mp3' },
+    { label: 'Pixel Groove', url: 'https://cdn.pixabay.com/audio/2022/03/16/audio_6cc6be7b7f.mp3' },
+    { label: 'Cheerful Run', url: 'https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3' }
+  ];
   // --- STATE ---
   const [gameState, setGameState] = useState<GameState>({
     players: JSON.parse(JSON.stringify(INITIAL_PLAYERS)), 
@@ -65,6 +71,9 @@ const App: React.FC = () => {
         sixMoreTurn: true, // Default ON
         activePowerUps: Object.values(PowerUpType),
         boardColor: '#ffffff',
+        boardBackground: null,
+        bgmUrl: 'https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3',
+        bgmVolume: 0.3,
         allowKillStacked: false,
         theme: BoardTheme.CLASSIC,
         pawnTheme: PawnTheme.STANDEE,
@@ -106,6 +115,13 @@ const App: React.FC = () => {
       setHasSavedGame(!!saved && saved.gameStarted);
           setLeaderboardData(getLeaderboard());
   }, [menuView]);
+
+  // Apply music settings when bgm changes
+  useEffect(() => {
+      audioService.setTrack(gameState.settings.bgmUrl);
+      audioService.setVolume(gameState.settings.bgmVolume);
+      if (musicEnabled) audioService.toggleMusic(true);
+  }, [gameState.settings.bgmUrl, gameState.settings.bgmVolume, musicEnabled]);
 
   // --- AUTO-MOVE EFFECT ---
   useEffect(() => {
@@ -298,19 +314,21 @@ const App: React.FC = () => {
       setMusicEnabled(false);
   };
 
-  const switchTurn = useCallback((playersState: Player[], nextIndexOffset: number = 1) => {
+  const switchTurn = useCallback((playersState: Player[], nextIndexOffset: number = 1, fromIndex?: number) => {
     setGameState(prev => {
-       let nextIndex = (prev.currentPlayerIndex + nextIndexOffset) % 4;
+       const baseIdx = typeof fromIndex === 'number' ? fromIndex : prev.currentPlayerIndex;
+       const totalPlayers = playersState.length || 4;
+       let nextIndex = ((baseIdx + nextIndexOffset) % totalPlayers + totalPlayers) % totalPlayers;
        let attempts = 0;
        
-       while (attempts < 4) {
+       while (attempts < totalPlayers) {
            const p = playersState[nextIndex];
            if (p.rank > 0) {
                // Finished, skip
            } else {
                break; 
            }
-           nextIndex = (nextIndex + 1) % 4;
+           nextIndex = (nextIndex + 1) % totalPlayers;
            attempts++;
        }
        
@@ -754,7 +772,8 @@ const App: React.FC = () => {
           });
 
           if (!hasMove) {
-              setTimeout(() => switchTurn(p), 1000);
+              const lockedIdx = prev.currentPlayerIndex;
+              setTimeout(() => switchTurn(p, 1, lockedIdx), 1000);
           }
 
           return {
@@ -792,7 +811,10 @@ const App: React.FC = () => {
               return step === -1 ? finalVal === 6 : (step + finalVal <= 56);
             });
 
-            if(!hasMove) setTimeout(() => switchTurn(p), 1000);
+            if(!hasMove) {
+                const lockedIdx = prev.currentPlayerIndex;
+                setTimeout(() => switchTurn(p, 1, lockedIdx), 1000);
+            }
 
             return {
                 ...prev, players: p, diceValue: finalVal, diceRolled: true, waitingForMove: hasMove, consecutiveSixes: val===6 ? prev.consecutiveSixes+1 : 0
@@ -951,12 +973,88 @@ const App: React.FC = () => {
              </div>
          </section>
          
-         {/* Board Color */}
+        {/* Board Color */}
+        <section>
+            <h3 className="font-bold text-sm uppercase text-green-300 mb-2">Warna Papan</h3>
+            <div className="flex gap-4 items-center bg-black/20 p-3 rounded-lg">
+                <input type="color" value={gameState.settings.boardColor} onChange={e => setGameState(p => ({...p, settings: {...p.settings, boardColor: e.target.value}}))} className="w-10 h-10 cursor-pointer bg-transparent border-none"/>
+                <span className="opacity-50 text-sm">Klik buat ganti warna papan</span>
+            </div>
+             <div className="mt-3 bg-black/20 p-3 rounded-lg flex items-center gap-3">
+                 <label className="px-3 py-2 bg-white/10 rounded-lg cursor-pointer border border-white/10 hover:bg-white/15 text-sm font-bold">
+                     Upload background
+                     <input 
+                        type="file" 
+                        accept="image/*" 
+                        className="hidden"
+                        onChange={async (e) => {
+                            if (e.target.files && e.target.files[0]) {
+                                const base64 = await compressImage(e.target.files[0], 1200);
+                                setGameState(p => ({...p, settings: {...p.settings, boardBackground: base64}}));
+                                e.target.value = '';
+                            }
+                        }}
+                     />
+                 </label>
+                 {gameState.settings.boardBackground ? (
+                    <>
+                      <div className="w-16 h-12 rounded-md overflow-hidden border border-white/10">
+                        <div className="w-full h-full bg-cover bg-center" style={{ backgroundImage: `url(${gameState.settings.boardBackground})` }}></div>
+                      </div>
+                      <button 
+                        onClick={() => setGameState(p => ({...p, settings: {...p.settings, boardBackground: null}}))}
+                        className="text-xs text-red-300 hover:text-red-200 font-bold"
+                      >
+                        Hapus
+                      </button>
+                    </>
+                 ) : (
+                    <span className="text-xs opacity-60">Bisa pakai foto sendiri buat latar belakang papan.</span>
+                 )}
+             </div>
+        </section>
+
+         {/* Musik */}
          <section>
-             <h3 className="font-bold text-sm uppercase text-green-300 mb-2">Warna Papan</h3>
-             <div className="flex gap-4 items-center bg-black/20 p-3 rounded-lg">
-                 <input type="color" value={gameState.settings.boardColor} onChange={e => setGameState(p => ({...p, settings: {...p.settings, boardColor: e.target.value}}))} className="w-10 h-10 cursor-pointer bg-transparent border-none"/>
-                 <span className="opacity-50 text-sm">Klik buat ganti warna papan</span>
+             <h3 className="font-bold text-sm uppercase text-emerald-300 mb-2">Musik Latar</h3>
+             <div className="bg-black/20 p-3 rounded-lg flex flex-col gap-3">
+                 <div className="flex items-center justify-between">
+                    <span className="text-sm">BGM</span>
+                    <button 
+                        onClick={() => toggleMusic()} 
+                        className={`px-3 py-1 rounded-lg text-xs font-bold ${musicEnabled ? 'bg-emerald-500 text-black' : 'bg-white/10 text-white'}`}
+                    >
+                        {musicEnabled ? 'Mute' : 'Play'}
+                    </button>
+                 </div>
+                 <select 
+                    className="bg-black/30 border border-white/10 rounded-lg p-2 text-sm"
+                    value={gameState.settings.bgmUrl}
+                    onChange={(e) => {
+                        const url = e.target.value;
+                        setGameState(p => ({...p, settings: {...p.settings, bgmUrl: url}}));
+                        audioService.setTrack(url);
+                        if (musicEnabled) audioService.toggleMusic(true);
+                    }}
+                 >
+                    {BGM_PRESETS.map(p => (
+                        <option key={p.url} value={p.url}>{p.label}</option>
+                    ))}
+                 </select>
+                 <div className="flex items-center gap-3">
+                     <input 
+                        type="range" min={0} max={1} step={0.01}
+                        value={gameState.settings.bgmVolume}
+                        onChange={(e) => {
+                            const vol = parseFloat(e.target.value);
+                            setGameState(p => ({...p, settings: {...p.settings, bgmVolume: vol}}));
+                            audioService.setVolume(vol);
+                        }}
+                        className="flex-1 accent-emerald-500"
+                     />
+                     <span className="text-xs w-12 text-right opacity-60">{Math.round(gameState.settings.bgmVolume * 100)}%</span>
+                 </div>
+                 <p className="text-[11px] opacity-60">Track bebas copyright (Pixabay). Bisa dimute kapan saja.</p>
              </div>
          </section>
 
@@ -1255,10 +1353,20 @@ const App: React.FC = () => {
     );
   };
 
+  const bgImage = gameState.settings.boardBackground;
+
   return (
-    <div className="w-full h-screen bg-[#0f172a] text-white overflow-hidden flex items-center justify-center font-sans select-none relative">
-      {/* Background Gradient */}
-      <div className="absolute inset-0 bg-gradient-to-br from-slate-900 via-[#1a1b2e] to-slate-900 -z-10"></div>
+    <div 
+      className="w-full h-screen text-white overflow-hidden flex items-center justify-center font-sans select-none relative"
+      style={{
+        backgroundColor: '#0f172a',
+        backgroundImage: bgImage ? `url(${bgImage})` : undefined,
+        backgroundSize: 'cover',
+        backgroundPosition: 'center'
+      }}
+    >
+      {/* Background Gradient / overlay */}
+      <div className="absolute inset-0 bg-gradient-to-br from-slate-900/90 via-[#1a1b2e]/80 to-slate-900/90 -z-10"></div>
       
       {showPauseMenu && renderPauseMenu()}
 

@@ -2,6 +2,7 @@ class AudioService {
   private ctx: AudioContext | null = null;
   private bgmAudio: HTMLAudioElement | null = null;
   private isMusicEnabled: boolean = false;
+  private volume: number = 0.3;
 
   private getContext(): AudioContext {
     if (!this.ctx) {
@@ -11,21 +12,36 @@ class AudioService {
   }
 
   constructor() {
-    this.bgmAudio = new Audio('https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3'); // Cheerful background tune
-    this.bgmAudio.loop = true;
-    this.bgmAudio.volume = 0.3;
+    this.setTrack('https://cdn.pixabay.com/audio/2022/03/09/audio_822ca8b431.mp3'); // Cheerful background tune
   }
 
   toggleMusic(enabled: boolean) {
     this.isMusicEnabled = enabled;
-    if (this.bgmAudio) {
-      if (enabled) {
-        // User interaction required before playing
-        this.bgmAudio.play().catch(e => console.log("Audio autoplay blocked until interaction"));
-      } else {
-        this.bgmAudio.pause();
-      }
+    if (!this.bgmAudio) return;
+    if (enabled) {
+      this.bgmAudio.volume = this.volume;
+      // User interaction required before playing
+      this.bgmAudio.play().catch(e => console.log("Audio autoplay blocked until interaction"));
+    } else {
+      this.bgmAudio.pause();
     }
+  }
+
+  setTrack(url: string) {
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+    }
+    this.bgmAudio = new Audio(url);
+    this.bgmAudio.loop = true;
+    this.bgmAudio.volume = this.volume;
+    if (this.isMusicEnabled) {
+      this.bgmAudio.play().catch(e => console.log("Audio autoplay blocked until interaction"));
+    }
+  }
+
+  setVolume(vol: number) {
+    this.volume = Math.max(0, Math.min(1, vol));
+    if (this.bgmAudio) this.bgmAudio.volume = this.volume;
   }
 
   playTone(freq: number, type: OscillatorType, duration: number, volume: number = 0.1) {
