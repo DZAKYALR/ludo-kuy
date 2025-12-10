@@ -1,6 +1,5 @@
 
 import React, { useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { Player, PowerUpType, BoardTheme } from '../types';
 import { POWERUP_ICONS, BASE_PATH_COORDS } from '../constants';
 
@@ -13,6 +12,8 @@ interface LudoBoardProps {
 }
 
 const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '#ffffff', theme = BoardTheme.CLASSIC, currentPlayerIndex }) => {
+<<<<<<< ours
+=======
   // Motion recipes per power-up to make them feel alive/legible
   const powerUpAnimations: Record<PowerUpType, any> = {
     [PowerUpType.MAGNET]: {
@@ -68,6 +69,7 @@ const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '
   };
   // Default fallback pulse
   const defaultPowerUpAnimation = { animate: { scale: [1, 1.05, 1], opacity: [0.9, 1, 0.9] }, transition: { repeat: Infinity, duration: 1.4, ease: 'easeInOut' } };
+>>>>>>> theirs
   
   // --- THEME ENGINE ---
   const styles = useMemo(() => {
@@ -238,16 +240,28 @@ const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '
         if (!content) {
             const pObj = powerUpMap[`${x},${y}`];
             if (pObj) {
-                const motionCfg = powerUpAnimations[pObj.type] || defaultPowerUpAnimation;
-                content = (
-                    <motion.span 
-                        {...motionCfg}
-                        className={`text-2xl filter drop-shadow-md z-10 select-none ${motionCfg.className || ''}`}
-                        style={motionCfg.style}
-                    >
-                        {pObj.icon}
-                    </motion.span>
-                );
+                let animClass = "";
+                switch (pObj.type) {
+                    case PowerUpType.MAGNET:
+                    case PowerUpType.TELEPORT:
+                    case PowerUpType.REVERSE:
+                        animClass = "animate-spin-slow"; 
+                        break;
+                    case PowerUpType.ROCKET:
+                    case PowerUpType.DICE_PLUS:
+                    case PowerUpType.SAFE_BOOST:
+                    case PowerUpType.EXTRA_KILL:
+                        animClass = "animate-bounce"; 
+                        break;
+                    case PowerUpType.SHIELD_BREAKER:
+                        animClass = "animate-ping"; 
+                        break;
+                    default:
+                        animClass = "animate-pulse"; 
+                        break;
+                }
+
+                content = <span className={`text-2xl filter drop-shadow-md z-10 select-none ${animClass}`}>{pObj.icon}</span>;
                 customClass = styles.powerUpCell;
                 cellStyle = {}; 
             } else {
