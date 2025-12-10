@@ -142,17 +142,7 @@ const App: React.FC = () => {
     { label: 'Local: Gaming BG 379533', url: '/music/game-gaming-minecraft-background-music-379533(1).mp3' },
     { label: 'Local: Kids Gaming 295075', url: '/music/kids-game-gaming-background-music-295075(1).mp3' },
     { label: 'Local: Beats 405002', url: '/music/no-copyright-gaming-background-music-for-minecraftgaming-405002(1).mp3' },
-    { label: 'Local: Fun Playtime 259703', url: '/music/play-time-fun-upbeat-gaming-birthday-music-259703(1).mp3' },
-    { label: 'Gaming Chill 372242', url: 'https://cdn.pixabay.com/download/audio/2024/06/11/audio_74f7bf2aa8.mp3?filename=gaming-game-minecraft-background-music-372242.mp3' },
-    { label: 'Gaming Chill 278382', url: 'https://cdn.pixabay.com/download/audio/2023/04/05/audio_65d29f13c9.mp3?filename=gaming-game-minecraft-background-music-278382.mp3' },
-    { label: 'Upbeat Gaming 379533', url: 'https://cdn.pixabay.com/download/audio/2024/07/02/audio_68dc4e1b16.mp3?filename=gaming-minecraft-background-music-379533.mp3' },
-    { label: 'Fun Playtime 259703', url: 'https://cdn.pixabay.com/download/audio/2023/03/23/audio_2d13f1e71c.mp3?filename=play-time-fun-upbeat-gaming-birthday-music-259703.mp3' },
-    { label: 'Gaming Chill 387000', url: 'https://cdn.pixabay.com/download/audio/2024/08/08/audio_6ed9265da5.mp3?filename=gaming-game-minecraft-background-music-387000.mp3' },
-    { label: 'Trap Energy 347787', url: 'https://cdn.pixabay.com/download/audio/2024/04/10/audio_c7edcf7acb.mp3?filename=energy-gaming-sport-beat-347787.mp3' },
-    { label: 'Gaming Chill 362185', url: 'https://cdn.pixabay.com/download/audio/2024/05/09/audio_4b52b9e7b3.mp3?filename=game-gaming-minecraft-background-music-362185.mp3' },
-    { label: 'Gaming Chill 385611', url: 'https://cdn.pixabay.com/download/audio/2024/08/05/audio_ef26fecdf3.mp3?filename=game-gaming-background-music-385611.mp3' },
-    { label: 'Kids Gaming 297733', url: 'https://cdn.pixabay.com/download/audio/2023/08/07/audio_666699d2d7.mp3?filename=kids-game-gaming-background-music-297733.mp3' },
-    { label: 'Beats Gaming 405002', url: 'https://cdn.pixabay.com/download/audio/2024/10/10/audio_bccf5dc50e.mp3?filename=gaming-background-music-for-minecraftgaming-405002.mp3' }
+    { label: 'Local: Fun Playtime 259703', url: '/music/play-time-fun-upbeat-gaming-birthday-music-259703(1).mp3' }
   ];
   // --- STATE ---
   const [gameState, setGameState] = useState<GameState>({
@@ -222,6 +212,10 @@ const App: React.FC = () => {
           setLeaderboardData(getLeaderboard());
   }, [menuView]);
 
+  useEffect(() => {
+      if (showPauseMenu) setPauseTab('MENU');
+  }, [showPauseMenu]);
+
   // Apply music settings when bgm changes
   useEffect(() => {
       audioService.setTrack(gameState.settings.bgmUrl);
@@ -236,10 +230,10 @@ const App: React.FC = () => {
           // If only one move, let existing auto-move effect handle it
           return;
       }
-      if (!gameState.diceRolled && diceMode === 'AUTO') {
-          performRoll();
+      if (!gameState.diceRolled) {
+          performRoll(true); // override manual picker when auto demo aktif
       }
-  }, [autoPlay, gameState, isAnimating, showManualPicker, diceMode]);
+  }, [autoPlay, gameState, isAnimating, showManualPicker]);
 
   // Auto-select pawn when multiple choices exist
   useEffect(() => {
@@ -390,6 +384,11 @@ const App: React.FC = () => {
       } else {
           setAutoPlay('OFF');
       }
+  };
+  const confirmAutoPlay = () => {
+      setAutoPlay('DEMO');
+      setShowAutoConfirm(false);
+      setShowManualPicker(false);
   };
 
   const handleZipUpload = async (file?: File | null) => {
@@ -1070,14 +1069,15 @@ const App: React.FC = () => {
     }
   };
 
-  const performRoll = () => {
+  const performRoll = (autoOverride: boolean = false) => {
     if (rolling || gameState.diceRolled || gameState.waitingForMove) return; // Prevent double clicks
     
     // If Manual Mode, open picker
-    if (diceMode === 'MANUAL') {
+    if (diceMode === 'MANUAL' && !autoOverride) {
         setShowManualPicker(true);
         return;
     }
+    setShowManualPicker(false);
 
     setRolling(true);
     audioService.playDiceRoll();
@@ -1168,7 +1168,7 @@ const App: React.FC = () => {
   // --- RENDERING HELPERS ---
 
   const renderPlayersMenu = () => (
-      <div className="flex flex-col gap-6 w-full max-w-4xl p-6 glass-panel rounded-2xl animate-in fade-in zoom-in duration-300 h-full overflow-y-auto">
+      <div className="flex flex-col gap-6 w-full max-w-6xl p-6 glass-panel rounded-2xl animate-in fade-in zoom-in duration-300 h-full overflow-y-auto">
           <h2 className="text-3xl font-black text-center mb-4 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400">Kustom Player</h2>
           <div className="bg-white/5 border border-dashed border-white/15 rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1176,21 +1176,26 @@ const App: React.FC = () => {
                       <div className="font-bold text-sm uppercase text-blue-200">Import ZIP 4 folder</div>
                       <p className="text-xs opacity-70">Struktur contoh: /player-0/emotes/idle.png,happy.png,sad.png,mad.png,boss.png + /player-0/cameos/idle.png,happy.png,sad.png,mad.png,boss.png. Berlaku player-0..3.</p>
                   </div>
-                  <label className="px-4 py-2 bg-blue-600 rounded-lg font-bold text-sm cursor-pointer hover:bg-blue-500 disabled:opacity-50">
-                      {importingZip ? 'Loading...' : 'Upload ZIP'}
-                      <input type="file" accept=".zip" className="hidden" onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          handleZipUpload(f);
-                          e.target.value = '';
-                      }} disabled={importingZip}/>
-                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="px-4 py-2 bg-blue-600 rounded-lg font-bold text-sm cursor-pointer hover:bg-blue-500 disabled:opacity-50">
+                        {importingZip ? 'Loading...' : 'Upload ZIP'}
+                        <input type="file" accept=".zip" className="hidden" onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            handleZipUpload(f);
+                            e.target.value = '';
+                        }} disabled={importingZip}/>
+                    </label>
+                    <a href="/templates/player-pack.zip" className="px-4 py-2 bg-white/10 rounded-lg border border-white/15 text-xs font-bold hover:bg-white/15" download>
+                        Download template
+                    </a>
+                  </div>
               </div>
               <p className="text-[11px] opacity-60">Folder urut player-0→3 (Red, Green, Yellow, Blue). Cameo boss dipakai saat win penuh.</p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-2 gap-6">
               {gameState.players.map((player, idx) => (
                   <div key={player.id} className="p-4 bg-white/5 rounded-xl border border-white/10 flex flex-col gap-3">
-                      <div className="flex items-center gap-4">
+                      <div className="flex items-center gap-4 flex-wrap">
                            <label className="relative w-12 h-12 rounded-full overflow-hidden shadow-lg border-2 border-white/20 group cursor-pointer">
                                <div className="absolute inset-0" style={{backgroundColor: player.hex}}></div>
                                <input 
@@ -1205,15 +1210,15 @@ const App: React.FC = () => {
                                />
                                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold opacity-0 group-hover:opacity-100 pointer-events-none">UBAH</span>
                            </label>
-                           <input 
-                              className="bg-transparent border-b border-white/30 text-xl font-bold focus:outline-none focus:border-white w-full"
+                          <input 
+                              className="bg-transparent border-b border-white/30 text-xl font-bold focus:outline-none focus:border-white w-full min-w-[160px]"
                               value={player.name}
                               onChange={(e) => {
                                   const newP = [...gameState.players];
                                   newP[idx].name = e.target.value;
                                   setGameState(prev => ({...prev, players: newP}));
-                              }}
-                           />
+                             }}
+                          />
                       </div>
                       
                       {/* Emote Uploads */}
@@ -1617,36 +1622,46 @@ const App: React.FC = () => {
   );
 
   const renderMainMenu = () => (
-      <div className="w-full max-w-5xl h-[90vh] grid grid-cols-2 md:grid-cols-4 gap-4 p-4 animate-in fade-in zoom-in duration-500">
-          <div className="col-span-2 row-span-2 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl shadow-2xl p-8 flex flex-col justify-between relative group cursor-pointer border-4 border-white/10 hover:border-white/30 transition-all hover:scale-[1.02]" onClick={() => setMenuView('SETUP')}>
-              <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10"></div>
-              <h1 className="text-5xl md:text-7xl font-black italic tracking-tighter drop-shadow-lg z-10">LUDO<br/><span className="text-blue-200">KUY</span></h1>
-              <div className="self-end bg-white text-blue-800 px-6 py-2 rounded-full font-black text-xl shadow-lg group-hover:bg-blue-100 z-10">MAIN SEKARANG ▶</div>
-          </div>
-
-          {hasSavedGame && (
-              <div className="col-span-2 bg-emerald-600 rounded-3xl p-6 flex items-center justify-between cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 relative overflow-hidden" onClick={handleLoadGame}>
-                   <div className="z-10">
-                       <h3 className="text-2xl font-black">LANJUT</h3>
-                       <p className="text-emerald-100 text-sm">Lanjutin game sebelumnya</p>
-                   </div>
-                   <span className="text-6xl opacity-20 rotate-12 absolute right-4">💾</span>
+      <div className="w-full max-w-6xl min-h-[80vh] flex flex-col gap-6 p-4 animate-in fade-in zoom-in duration-500">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl shadow-2xl p-8 flex flex-col justify-between relative group cursor-pointer border-4 border-white/10 hover:border-white/30 transition-all hover:scale-[1.01]" onClick={() => setMenuView('SETUP')}>
+                  <div className="absolute inset-0 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] opacity-10"></div>
+                  <h1 className="text-5xl md:text-6xl font-black italic tracking-tighter drop-shadow-lg z-10">LUDO<br/><span className="text-blue-200">KUY</span></h1>
+                  <div className="flex justify-between items-center z-10">
+                      <div className="text-sm md:text-base text-blue-50/80">Mode cepat, power-up seru, custom karakter.</div>
+                      <div className="bg-white text-blue-800 px-4 py-2 rounded-full font-black text-base shadow-lg group-hover:bg-blue-100">MAIN ▶</div>
+                  </div>
               </div>
-          )}
-
-          <div className="bg-amber-500 rounded-3xl p-6 flex flex-col justify-center items-center cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 aspect-square" onClick={() => setMenuView('LEADERBOARD')}>
-              <span className="text-5xl mb-2">🏆</span>
-              <span className="font-bold">RANGKING</span>
+              <div className="grid grid-cols-2 gap-4">
+                  {hasSavedGame && (
+                      <div className="col-span-2 bg-emerald-600 rounded-3xl p-6 flex items-center justify-between cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 relative overflow-hidden" onClick={handleLoadGame}>
+                           <div className="z-10">
+                               <h3 className="text-2xl font-black">LANJUT</h3>
+                               <p className="text-emerald-100 text-sm">Lanjutin game sebelumnya</p>
+                           </div>
+                           <span className="text-6xl opacity-20 rotate-12 absolute right-4">💾</span>
+                      </div>
+                  )}
+                  <div className="bg-amber-500 rounded-3xl p-6 flex flex-col justify-center items-center cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 aspect-square" onClick={() => setMenuView('LEADERBOARD')}>
+                      <span className="text-5xl mb-2">🏆</span>
+                      <span className="font-bold">RANGKING</span>
+                  </div>
+                  <div className="bg-purple-600 rounded-3xl p-6 flex flex-col justify-center items-center cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 aspect-square" onClick={() => setMenuView('PLAYERS')}>
+                      <span className="text-5xl mb-2">👥</span>
+                      <span className="font-bold">PEMAIN</span>
+                  </div>
+                  <div className="bg-slate-700 rounded-3xl p-6 flex flex-col justify-center items-center cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 aspect-square" onClick={() => setMenuView('SETTINGS')}>
+                      <span className="text-5xl mb-2">⚙️</span>
+                      <span className="font-bold">PENGATURAN</span>
+                  </div>
+              </div>
           </div>
-
-          <div className="bg-purple-600 rounded-3xl p-6 flex flex-col justify-center items-center cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 aspect-square" onClick={() => setMenuView('PLAYERS')}>
-              <span className="text-5xl mb-2">👥</span>
-              <span className="font-bold">PEMAIN</span>
-          </div>
-
-          <div className="bg-slate-700 rounded-3xl p-6 flex flex-col justify-center items-center cursor-pointer hover:brightness-110 shadow-xl border-4 border-white/10 aspect-square" onClick={() => setMenuView('SETTINGS')}>
-              <span className="text-5xl mb-2">⚙️</span>
-              <span className="font-bold">PENGATURAN</span>
+          <div className="bg-black/40 border border-white/10 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-3 shadow-lg">
+              <div className="text-sm opacity-80">Custom PNG cameo & emote, musik lokal, dan power-up lucu.</div>
+              <div className="flex flex-col items-center md:items-end text-xs opacity-70">
+                  <span>Dibuat oleh DZAKYALR • gunakan fotomu dan teman temanmu :D • 2025</span>
+                  <span className="opacity-60">Audio by Pixabay contributors • Ludo Kuy</span>
+              </div>
           </div>
       </div>
   );
@@ -1682,12 +1697,18 @@ const App: React.FC = () => {
     return (
         <div className="relative w-full h-full flex items-center justify-center p-4">
              {/* HUD Top Right */}
-             <div className="absolute top-4 right-4 flex gap-2 z-50">
+             <div className="absolute left-3 top-1/2 -translate-y-1/2 flex flex-col gap-2 z-50">
                  <button onClick={toggleFullscreen} className="w-10 h-10 bg-black/40 backdrop-blur rounded-full flex items-center justify-center hover:bg-black/60">⛶</button>
                  <button onClick={() => setShowLog(!showLog)} className="w-10 h-10 bg-black/40 backdrop-blur rounded-full flex items-center justify-center hover:bg-black/60">📝</button>
                  <button onClick={() => setShowPauseMenu(true)} className="w-10 h-10 bg-black/40 backdrop-blur rounded-full flex items-center justify-center hover:bg-black/60">☰</button>
-                 <button onClick={toggleAutoPlay} className={`w-12 h-10 rounded-full flex items-center justify-center text-xs font-bold ${autoPlay === 'DEMO' ? 'bg-amber-500 text-black' : 'bg-black/40 text-white'} hover:bg-amber-400`}>
-                    {autoPlay === 'DEMO' ? 'AUTO' : 'AUTO?'}
+             </div>
+             {/* Auto toggle button (mid-right) */}
+             <div className="absolute right-3 top-1/2 -translate-y-1/2 z-50 flex flex-col items-end gap-2">
+                 <button 
+                    onClick={toggleAutoPlay}
+                    className={`px-3 py-2 rounded-l-full rounded-r-lg text-xs font-bold shadow-lg border ${autoPlay === 'DEMO' ? 'bg-amber-400 text-black border-amber-200' : 'bg-black/50 text-white border-white/10 hover:bg-black/60'}`}
+                 >
+                    {autoPlay === 'DEMO' ? 'AUTO ON' : 'AUTO DEMO'}
                  </button>
              </div>
 
@@ -1848,7 +1869,7 @@ const App: React.FC = () => {
 
   return (
     <div 
-      className="w-full h-screen text-white overflow-hidden flex items-center justify-center font-sans select-none relative"
+      className="w-full min-h-screen text-white overflow-y-auto flex items-center justify-center font-sans select-none relative"
       style={{
         backgroundColor: '#0f172a',
         backgroundImage: bgImage ? `url(${bgImage})` : undefined,
@@ -1859,6 +1880,29 @@ const App: React.FC = () => {
       {/* Background Gradient / overlay */}
       <div className="absolute inset-0 bg-gradient-to-br from-slate-900/90 via-[#1a1b2e]/80 to-slate-900/90 -z-10"></div>
       
+      {/* Auto confirm modal */}
+      <AnimatePresence>
+        {showAutoConfirm && (
+          <motion.div
+            key="auto-confirm"
+            className="fixed inset-0 z-[300] bg-black/70 flex items-center justify-center p-4"
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+          >
+            <motion.div 
+              className="bg-slate-900 border border-white/10 rounded-2xl p-6 max-w-sm w-full shadow-2xl"
+              initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
+            >
+              <h3 className="text-xl font-black mb-2">Aktifkan Auto Demo?</h3>
+              <p className="text-sm opacity-70 mb-4">Auto akan jalanin dadu & bidak otomatis meski mode dadu Manual.</p>
+              <div className="flex justify-end gap-3">
+                 <button onClick={() => setShowAutoConfirm(false)} className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-sm">Batal</button>
+                 <button onClick={confirmAutoPlay} className="px-4 py-2 rounded-lg bg-amber-400 text-black font-bold text-sm hover:brightness-110">Ya, Auto</button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {showPauseMenu && renderPauseMenu()}
 
       <AnimatePresence mode='wait'>

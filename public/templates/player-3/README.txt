@@ -1,0 +1,11 @@
+Isi folder ini dengan PNG transparan. Nama file wajib:
+- emotes/idle.png
+- emotes/happy.png
+- emotes/sad.png
+- emotes/mad.png
+- emotes/boss.png (dipakai untuk win)
+- cameos/idle.png
+- cameos/happy.png
+- cameos/sad.png
+- cameos/mad.png
+- cameos/boss.png (dipakai untuk win)

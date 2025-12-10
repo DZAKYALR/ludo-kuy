@@ -246,25 +246,31 @@ const Pawn: React.FC<PawnProps> = ({
 
     // --- RENDERERS ---
 
-    const renderStandee = (mode: 'REGULAR' | 'WIDE' | 'TALL') => {
-        let width = '100%';
-        let height = '100%';
-        let transform = 'rotateX(-20deg) translateY(-30%)';
-        let containerClass = "w-10 h-14";
-        let baseScale = 1.5;
+  const renderStandee = (mode: 'REGULAR' | 'WIDE' | 'TALL' | 'BIG') => {
+    let width = '100%';
+    let height = '100%';
+    let transform = 'rotateX(-20deg) translateY(-30%)'; 
+    let containerClass = "w-10 h-14";
+    let baseScale = 1.5; 
 
         if (mode === 'WIDE') {
             width = '140%';
             height = '90%';
             containerClass = "w-16 h-10";
             baseScale = 1.4;
-        } else if (mode === 'TALL') {
-            width = '140%';
-            height = '140%';
-            transform = 'rotateX(-20deg) translateY(-40%)';
-            containerClass = "w-12 h-20";
-            baseScale = 1.6;
-        }
+    } else if (mode === 'TALL') {
+        width = '140%';
+        height = '140%';
+        transform = 'rotateX(-20deg) translateY(-40%)'; 
+        containerClass = "w-12 h-20";
+        baseScale = 1.6;
+    } else if (mode === 'BIG') {
+        width = '170%';
+        height = '170%';
+        transform = 'rotateX(-20deg) translateY(-45%)';
+        containerClass = "w-16 h-24";
+        baseScale = 1.8;
+    }
 
         return (
             <motion.div
@@ -449,7 +455,8 @@ const Pawn: React.FC<PawnProps> = ({
             <div className="w-full h-full flex items-center justify-center">
                 {theme === PawnTheme.STANDEE && renderStandee('REGULAR')}
                 {theme === PawnTheme.STANDEE_FACE && renderStandee('WIDE')}
-                {theme === PawnTheme.STANDEE_TALL && renderStandee('TALL')}
+            {theme === PawnTheme.STANDEE_TALL && renderStandee('TALL')}
+            {theme === PawnTheme.STANDEE_BIG && renderStandee('BIG')}
                 {theme === PawnTheme.MARBLE && renderMarble()}
                 {theme === PawnTheme.PIN && renderPin()}
                 {theme === PawnTheme.VOXEL && renderVoxel()}

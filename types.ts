@@ -35,6 +35,7 @@ export enum PawnTheme {
   STANDEE = 'STANDEE',       // Standard Body
   STANDEE_FACE = 'STANDEE_FACE', // Wide Face
   STANDEE_TALL = 'STANDEE_TALL', // Large/Tall Body
+  STANDEE_BIG = 'STANDEE_BIG',   // Extra large standee
   MARBLE = 'MARBLE',   
   PIN = 'PIN',         
   VOXEL = 'VOXEL',     
