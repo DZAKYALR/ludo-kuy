@@ -1,5 +1,6 @@
 
 import React, { useMemo } from 'react';
+import { motion } from 'framer-motion';
 import { Player, PowerUpType, BoardTheme } from '../types';
 import { POWERUP_ICONS, BASE_PATH_COORDS } from '../constants';
 
@@ -12,6 +13,61 @@ interface LudoBoardProps {
 }
 
 const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '#ffffff', theme = BoardTheme.CLASSIC, currentPlayerIndex }) => {
+  // Motion recipes per power-up to make them feel alive/legible
+  const powerUpAnimations: Record<PowerUpType, any> = {
+    [PowerUpType.MAGNET]: {
+        animate: { x: [-4, 4, -2, 2, 0], scale: [1, 1.08, 0.98, 1.05, 1], rotate: [0, -8, 0, 8, 0], textShadow: ['0 0 4px rgba(0,0,0,0.6)', '0 0 10px rgba(148,163,184,0.8)', '0 0 4px rgba(0,0,0,0.6)'] },
+        transition: { repeat: Infinity, duration: 1.6, ease: 'easeInOut' }
+    },
+    [PowerUpType.SHIELD]: {
+        animate: { scale: [1, 1.12, 1], filter: ['drop-shadow(0 0 2px rgba(255,255,255,0.4))', 'drop-shadow(0 0 10px rgba(59,130,246,0.8))', 'drop-shadow(0 0 2px rgba(255,255,255,0.4))'] },
+        transition: { repeat: Infinity, duration: 1.8, ease: 'easeInOut' }
+    },
+    [PowerUpType.TRAP]: {
+        animate: { y: [0, -3, 0, -2, 0], opacity: [1, 0.6, 1, 0.7, 1] },
+        transition: { repeat: Infinity, duration: 1.5, ease: 'easeInOut' }
+    },
+    [PowerUpType.DOUBLE]: {
+        animate: { rotate: [0, -8, 8, -8, 8, 0], scale: [1, 1.05, 1, 1.08, 1], x: [0, 2, -2, 3, -3, 0] },
+        transition: { repeat: Infinity, duration: 1.2, ease: 'easeInOut' }
+    },
+    [PowerUpType.SWAP]: {
+        animate: { rotate: [0, 180, 360], scale: [1, 0.9, 1], y: [0, -4, 0] },
+        transition: { repeat: Infinity, duration: 1.4, ease: 'easeInOut' }
+    },
+    [PowerUpType.DICE_PLUS]: {
+        initial: { rotateX: 0, rotateY: 0 },
+        animate: { rotateX: [0, 360], rotateY: [0, 360] },
+        transition: { repeat: Infinity, duration: 1.6, ease: 'easeInOut' },
+        style: { display: 'inline-block', transformStyle: 'preserve-3d' }
+    },
+    [PowerUpType.TELEPORT]: {
+        animate: { scale: [1, 1.15, 0.95, 1.1, 1], rotate: [0, -6, 6, -6, 6, 0], filter: ['drop-shadow(0 0 4px rgba(99,102,241,0.4))', 'drop-shadow(0 0 14px rgba(99,102,241,0.9))', 'drop-shadow(0 0 4px rgba(99,102,241,0.4))'] },
+        transition: { repeat: Infinity, duration: 1.7, ease: 'easeInOut' }
+    },
+    [PowerUpType.SHIELD_BREAKER]: {
+        animate: { rotate: [0, -35, 0, -25, 0], y: [0, -6, -2, -4, 0] },
+        transition: { repeat: Infinity, duration: 1.1, ease: 'easeInOut' }
+    },
+    [PowerUpType.REVERSE]: {
+        animate: { x: [0, -5, 5, -5, 5, 0], scale: [1, 1.05, 0.98, 1.05, 1] },
+        transition: { repeat: Infinity, duration: 1.3, ease: 'easeInOut' }
+    },
+    [PowerUpType.EXTRA_KILL]: {
+        animate: { y: [0, -8, 0, -5, 0], scale: [1, 1.15, 1, 1.08, 1], rotate: [0, -10, 10, -8, 8, 0] },
+        transition: { repeat: Infinity, duration: 1.2, ease: 'easeInOut' }
+    },
+    [PowerUpType.ROCKET]: {
+        animate: { y: [0, -10, 0], x: [0, 2, 0], scale: [1, 1.05, 1] },
+        transition: { repeat: Infinity, duration: 1, ease: 'easeOut' }
+    },
+    [PowerUpType.SAFE_BOOST]: {
+        animate: { scale: [1, 1.25, 0.95, 1.2, 1], opacity: [0.8, 1, 0.9, 1, 0.85], rotate: [0, -10, 10, -6, 6, 0] },
+        transition: { repeat: Infinity, duration: 1.5, ease: 'easeInOut' }
+    }
+  };
+  // Default fallback pulse
+  const defaultPowerUpAnimation = { animate: { scale: [1, 1.05, 1], opacity: [0.9, 1, 0.9] }, transition: { repeat: Infinity, duration: 1.4, ease: 'easeInOut' } };
   
   // --- THEME ENGINE ---
   const styles = useMemo(() => {
@@ -182,28 +238,16 @@ const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '
         if (!content) {
             const pObj = powerUpMap[`${x},${y}`];
             if (pObj) {
-                let animClass = "";
-                switch (pObj.type) {
-                    case PowerUpType.MAGNET:
-                    case PowerUpType.TELEPORT:
-                    case PowerUpType.REVERSE:
-                        animClass = "animate-spin-slow"; 
-                        break;
-                    case PowerUpType.ROCKET:
-                    case PowerUpType.DICE_PLUS:
-                    case PowerUpType.SAFE_BOOST:
-                    case PowerUpType.EXTRA_KILL:
-                        animClass = "animate-bounce"; 
-                        break;
-                    case PowerUpType.SHIELD_BREAKER:
-                        animClass = "animate-ping"; 
-                        break;
-                    default:
-                        animClass = "animate-pulse"; 
-                        break;
-                }
-
-                content = <span className={`text-2xl filter drop-shadow-md z-10 select-none ${animClass}`}>{pObj.icon}</span>;
+                const motionCfg = powerUpAnimations[pObj.type] || defaultPowerUpAnimation;
+                content = (
+                    <motion.span 
+                        {...motionCfg}
+                        className={`text-2xl filter drop-shadow-md z-10 select-none ${motionCfg.className || ''}`}
+                        style={motionCfg.style}
+                    >
+                        {pObj.icon}
+                    </motion.span>
+                );
                 customClass = styles.powerUpCell;
                 cellStyle = {}; 
             } else {
