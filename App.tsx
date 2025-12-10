@@ -1168,7 +1168,7 @@ const App: React.FC = () => {
   // --- RENDERING HELPERS ---
 
   const renderPlayersMenu = () => (
-      <div className="flex flex-col gap-6 w-full max-w-6xl p-6 glass-panel rounded-2xl animate-in fade-in zoom-in duration-300 h-full overflow-y-auto">
+      <div className="flex flex-col gap-6 w-full max-w-6xl p-6 glass-panel rounded-2xl animate-in fade-in zoom-in duration-300 h-full max-h-[85vh] overflow-y-auto">
           <h2 className="text-3xl font-black text-center mb-4 bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-purple-400">Kustom Player</h2>
           <div className="bg-white/5 border border-dashed border-white/15 rounded-xl p-4 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1942,7 +1942,7 @@ const App: React.FC = () => {
                </motion.div>
               )}
           {menuView === 'PLAYERS' && (
-              <motion.div key="players" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="w-full h-full flex items-center justify-center p-4">
+              <motion.div key="players" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="w-full min-h-full flex items-start justify-center p-4 overflow-y-auto">
                   {renderPlayersMenu()}
               </motion.div>
           )}
