@@ -1,0 +1,13 @@
+{
+  "name": "Ludo Kuy",
+  "short_name": "LudoKuy",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "description": "Ludo Kuy - Ludo seru dengan power-up, custom avatar, dan musik cloud.",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
