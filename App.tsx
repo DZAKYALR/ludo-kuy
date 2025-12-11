@@ -166,6 +166,9 @@ const App: React.FC = () => {
         disablePawnIdleAnim: false,
         enableCameo: true,
         disablePowerUpAnim: false,
+        sfxEnabled: true,
+        backsoundEnabled: true,
+        diceRollSound: 'chip',
         activePowerUps: Object.values(PowerUpType),
         boardColor: '#ffffff',
         boardBackground: null,
@@ -234,6 +237,11 @@ const App: React.FC = () => {
       audioService.setVolume(gameState.settings.bgmVolume);
       if (musicEnabled) audioService.toggleMusic(true);
   }, [gameState.settings.bgmUrl, gameState.settings.bgmVolume, musicEnabled]);
+
+  useEffect(() => {
+      audioService.setSfxEnabled(gameState.settings.sfxEnabled);
+      audioService.setBacksoundEnabled(gameState.settings.backsoundEnabled);
+  }, [gameState.settings.sfxEnabled, gameState.settings.backsoundEnabled]);
   // Simple auto-play demo: if enabled, roll automatically when it's a human's turn and no move yet
   useEffect(() => {
       if (autoPlay !== 'DEMO') return;
@@ -585,7 +593,10 @@ const App: React.FC = () => {
                   diceMode: saved.settings?.diceMode ?? 'AUTO',
                   disablePawnIdleAnim: saved.settings?.disablePawnIdleAnim ?? false,
                   enableCameo: saved.settings?.enableCameo ?? true,
-                  disablePowerUpAnim: saved.settings?.disablePowerUpAnim ?? false
+                  disablePowerUpAnim: saved.settings?.disablePowerUpAnim ?? false,
+                  sfxEnabled: saved.settings?.sfxEnabled ?? true,
+                  backsoundEnabled: saved.settings?.backsoundEnabled ?? true,
+                  diceRollSound: saved.settings?.diceRollSound ?? 'chip'
               }
           };
           setGameState(patched);
@@ -1143,7 +1154,7 @@ const App: React.FC = () => {
     setShowManualPicker(false);
 
     setRolling(true);
-    audioService.playDiceRoll();
+    audioService.playDiceRoll(gameState.settings.diceRollSound);
 
     const doubleMult = gameState.players[gameState.currentPlayerIndex].hasDoubleStep ? 2 : 1;
     
@@ -1217,10 +1228,10 @@ const App: React.FC = () => {
             setTimeout(() => switchTurn(p, 1, lockedIdx), 1000);
         }
 
-        return {
-            ...prev, players: p, diceValue: finalVal, diceRolled: true, waitingForMove: hasMove, consecutiveSixes: val===6 ? prev.consecutiveSixes+1 : 0
-        }
-     });
+            return {
+                ...prev, players: p, diceValue: finalVal, diceRolled: true, waitingForMove: hasMove, consecutiveSixes: val===6 ? prev.consecutiveSixes+1 : 0
+            }
+         });
   };
 
   // --- RENDERING HELPERS ---
@@ -1561,6 +1572,27 @@ const App: React.FC = () => {
                         )}
                     </div>
                     <p className="text-[11px] opacity-60">Chip Loop/offline tetap jalan tanpa internet.</p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <label className="flex items-center justify-between bg-black/15 rounded-lg px-3 py-2 text-sm">
+                            <span>SFX aktif</span>
+                            <input type="checkbox" checked={gameState.settings.sfxEnabled} onChange={e => setGameState(p => ({...p, settings: {...p.settings, sfxEnabled: e.target.checked}}))} className="w-5 h-5 accent-emerald-500" />
+                        </label>
+                        <label className="flex items-center justify-between bg-black/15 rounded-lg px-3 py-2 text-sm">
+                            <span>Backsound aktif</span>
+                            <input type="checkbox" checked={gameState.settings.backsoundEnabled} onChange={e => setGameState(p => ({...p, settings: {...p.settings, backsoundEnabled: e.target.checked}}))} className="w-5 h-5 accent-emerald-500" />
+                        </label>
+                    </div>
+                    <div className="bg-black/15 rounded-lg p-3">
+                        <div className="text-xs uppercase text-white/60 mb-1">Suara dadu</div>
+                        <select
+                          className="w-full bg-black/30 border border-white/10 rounded-lg p-2 text-sm"
+                          value={gameState.settings.diceRollSound}
+                          onChange={e => setGameState(p => ({...p, settings: {...p.settings, diceRollSound: e.target.value as 'chip' | 'tap'}}))}
+                        >
+                          <option value="chip">Chip (beep cepat)</option>
+                          <option value="tap">Tap (pukulan lembut)</option>
+                        </select>
+                    </div>
                 </div>
             </section>
          )}

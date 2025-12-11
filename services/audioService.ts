@@ -5,6 +5,8 @@ class AudioService {
   private volume: number = 0.3;
   private bgmLoopId: number | null = null;
   private currentTrack: string = '';
+  private sfxEnabled = true;
+  private backsoundEnabled = true;
   private CDN_BASE = 'https://src.kuy.my.id';
   // Banks now point to CDN-hosted assets to avoid local/CORS issues (paths mirror previous /sfx structure)
   private sfxBank: Record<'sad' | 'laugh' | 'intense' | 'congrate', string[]> = {
@@ -106,6 +108,14 @@ class AudioService {
     if (this.bgmAudio) this.bgmAudio.volume = this.volume;
   }
 
+  setSfxEnabled(enabled: boolean) {
+    this.sfxEnabled = enabled;
+  }
+
+  setBacksoundEnabled(enabled: boolean) {
+    this.backsoundEnabled = enabled;
+  }
+
   private stopGeneratedBgm() {
     if (this.bgmLoopId !== null) {
       clearInterval(this.bgmLoopId);
@@ -153,8 +163,15 @@ class AudioService {
     }
   }
 
-  playDiceRoll() {
-    // Punchier dice; slightly louder than bgm cap
+  playDiceRoll(mode: 'chip' | 'tap' = 'chip') {
+    if (!this.sfxEnabled) return;
+    if (mode === 'tap') {
+      // Soft percussive tap
+      this.playTone(160, 'sine', 0.06, 0.18);
+      setTimeout(() => this.playTone(120, 'triangle', 0.04, 0.12), 30);
+      return;
+    }
+    // Punchier chip dice; slightly louder than bgm cap
     for(let i=0; i<6; i++) {
       setTimeout(() => this.playTone(400 + (Math.random()*300), 'square', 0.05, 0.12), i * 60);
     }
@@ -221,6 +238,7 @@ class AudioService {
   }
 
   playSfx(category: 'sad' | 'laugh' | 'intense' | 'congrate') {
+      if (!this.sfxEnabled) return;
       try {
           this.ensureContextActive();
           const bank = this.sfxBank[category] || [];
@@ -249,6 +267,7 @@ class AudioService {
   }
 
   playBacksound(category: 'sad' | 'congrate') {
+      if (!this.backsoundEnabled) return;
       const bank = this.backsoundBank[category] || [];
       const pick = bank.length ? bank[Math.floor(Math.random() * bank.length)] : null;
       if (!pick) return;

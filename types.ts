@@ -81,6 +81,9 @@ export interface GameSettings {
   disablePawnIdleAnim: boolean;
   enableCameo: boolean;
   disablePowerUpAnim: boolean;
+  sfxEnabled: boolean;
+  backsoundEnabled: boolean;
+  diceRollSound: 'chip' | 'tap';
   activePowerUps: PowerUpType[]; 
   boardColor: string;
   boardBackground: string | null;
