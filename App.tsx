@@ -50,6 +50,9 @@ const bytesToDataUrl = (bytes: Uint8Array, mime: string): Promise<string> => {
     });
 };
 
+// Small util so we can await animation timing without sprinkling new Promises
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
+
 // Minimal ZIP reader (deflate & store only) using browser DecompressionStream
 const extractZipEntries = async (file: File): Promise<Record<string, Uint8Array>> => {
     const buffer = await file.arrayBuffer();
@@ -158,6 +161,11 @@ const App: React.FC = () => {
     settings: {
         limitTripleSix: false,
         sixMoreTurn: true, // Default ON
+        movementStyle: 'STEP',
+        diceMode: 'AUTO',
+        disablePawnIdleAnim: false,
+        enableCameo: true,
+        disablePowerUpAnim: false,
         activePowerUps: Object.values(PowerUpType),
         boardColor: '#ffffff',
         boardBackground: null,
@@ -175,9 +183,9 @@ const App: React.FC = () => {
     },
     boardPowerUps: {}
   });
+  const gameStateRef = useRef<GameState>(gameState);
 
   const [menuView, setMenuView] = useState<MenuView>('MAIN');
-  const [diceMode, setDiceMode] = useState<DiceMode>('AUTO');
   const [rolling, setRolling] = useState(false);
   const [isAnimating, setIsAnimating] = useState(false);
   const [showManualPicker, setShowManualPicker] = useState(false);
@@ -197,6 +205,10 @@ const App: React.FC = () => {
   const [showAutoConfirm, setShowAutoConfirm] = useState(false);
 
   // --- EFFECTS ---
+
+  useEffect(() => {
+      gameStateRef.current = gameState;
+  }, [gameState]);
 
   // Auto-Save Effect
   useEffect(() => {
@@ -225,19 +237,21 @@ const App: React.FC = () => {
   // Simple auto-play demo: if enabled, roll automatically when it's a human's turn and no move yet
   useEffect(() => {
       if (autoPlay !== 'DEMO') return;
+      if (gameState.settings.diceMode === 'MANUAL') return; // honor manual pick mode
       if (!gameState.gameStarted || gameState.winner || isAnimating || showManualPicker) return;
       if (gameState.waitingForMove) {
           // If only one move, let existing auto-move effect handle it
           return;
       }
       if (!gameState.diceRolled) {
-          performRoll(true); // override manual picker when auto demo aktif
+          performRoll(); // auto demo rolls only in AUTO mode
       }
   }, [autoPlay, gameState, isAnimating, showManualPicker]);
 
   // Auto-select pawn when multiple choices exist
   useEffect(() => {
       if (autoPlay !== 'DEMO') return;
+      if (gameState.settings.diceMode === 'MANUAL') return; // manual pick should stay manual
       if (!gameState.gameStarted || gameState.winner || isAnimating || showManualPicker) return;
       if (!gameState.waitingForMove || !gameState.diceValue) return;
 
@@ -262,7 +276,7 @@ const App: React.FC = () => {
   }, [autoPlay, gameState.waitingForMove, gameState.diceValue, gameState.players, gameState.currentPlayerIndex, isAnimating, showManualPicker]);
 
   const triggerCameo = useCallback((playerIndex: number, mood: 'idle'|'happy'|'sad'|'mad'|'boss', opts?: { mutePositive?: boolean }) => {
-      if (!gameState.gameStarted) return;
+      if (!gameState.gameStarted || !gameState.settings.enableCameo) return;
       const player = gameState.players[playerIndex];
       if (!player) return;
       const cameos = [...(player.emotes.cameos || [])];
@@ -378,6 +392,13 @@ const App: React.FC = () => {
       audioService.toggleMusic(newState);
   };
 
+  const openManualPicker = () => {
+      if (rolling || gameState.waitingForMove) return;
+      setRolling(false);
+      setGameState(prev => ({ ...prev, diceRolled: false, diceValue: null }));
+      setShowManualPicker(true);
+  };
+
   const toggleAutoPlay = () => {
       if (autoPlay === 'OFF') {
           setShowAutoConfirm(true);
@@ -387,6 +408,7 @@ const App: React.FC = () => {
   };
   const confirmAutoPlay = () => {
       setAutoPlay('DEMO');
+      setGameState(p => ({ ...p, settings: { ...p.settings, diceMode: 'AUTO' }}));
       setShowAutoConfirm(false);
       setShowManualPicker(false);
   };
@@ -530,6 +552,14 @@ const App: React.FC = () => {
     }
   };
 
+  const toggleDiceMode = () => {
+      setGameState(p => ({
+          ...p,
+          settings: { ...p.settings, diceMode: p.settings.diceMode === 'AUTO' ? 'MANUAL' : 'AUTO' }
+      }));
+      setShowManualPicker(false);
+  };
+
   const togglePowerUp = (type: PowerUpType) => {
       setGameState(prev => {
           const current = prev.settings.activePowerUps;
@@ -547,7 +577,18 @@ const App: React.FC = () => {
   const handleLoadGame = () => {
       const saved = loadCurrentGame();
       if (saved && saved.gameStarted) {
-          setGameState(saved);
+          const patched = {
+              ...saved,
+              settings: {
+                  ...saved.settings,
+                  movementStyle: saved.settings?.movementStyle ?? 'STEP',
+                  diceMode: saved.settings?.diceMode ?? 'AUTO',
+                  disablePawnIdleAnim: saved.settings?.disablePawnIdleAnim ?? false,
+                  enableCameo: saved.settings?.enableCameo ?? true,
+                  disablePowerUpAnim: saved.settings?.disablePowerUpAnim ?? false
+              }
+          };
+          setGameState(patched);
           showNotification("Save-an kebuka sukses!");
           if(musicEnabled) audioService.toggleMusic(true);
       } else {
@@ -695,51 +736,71 @@ const App: React.FC = () => {
     });
   }, []);
 
+  const getTravelDuration = (startStep: number, destStep: number) => {
+      const normalizedStart = startStep === -1 ? 0 : startStep;
+      const normalizedDest = destStep === -1 ? 0 : destStep;
+      const distance = Math.abs(normalizedDest - normalizedStart);
+      return Math.min(900, Math.max(280, Math.max(distance, 1) * 80));
+  };
+
   const animatePawnMovement = async (playerIndex: number, pawnIndex: number, startStep: number, stepsToMove: number, isReverse: boolean, originalDiceValue: number) => {
       setIsAnimating(true);
-      
-      let currentStep = startStep;
-      
-      // Moving out of base
-      if (currentStep === -1) {
-          await new Promise(r => setTimeout(r, 100));
+      const direction = isReverse ? -1 : 1;
+      const movementStyle = gameStateRef.current?.settings?.movementStyle || 'STEP';
+
+      const applyPosition = (nextStep: number) => {
           setGameState(prev => {
-              const newP = [...prev.players];
-              newP[playerIndex].pawns[pawnIndex] = 0;
-              return { ...prev, players: newP };
+              const newPlayers = [...prev.players];
+              const pawns = [...newPlayers[playerIndex].pawns];
+              pawns[pawnIndex] = nextStep;
+              newPlayers[playerIndex] = { ...newPlayers[playerIndex], pawns };
+              const next = { ...prev, players: newPlayers };
+              gameStateRef.current = next;
+              return next;
           });
+      };
+
+      if (movementStyle === 'HOP') {
+          const destination = startStep === -1 ? 0 : Math.max(0, Math.min(56, startStep + direction * stepsToMove));
+          applyPosition(destination);
           audioService.playStep();
-          await new Promise(r => setTimeout(r, 250));
+          const travelDuration = getTravelDuration(startStep, destination);
+          await sleep(travelDuration + 120);
+          await finalizeMove(playerIndex, pawnIndex, destination, originalDiceValue);
           setIsAnimating(false);
-          // Pass the original dice value (likely 6) to finalize move so it knows we rolled a 6
-          finalizeMove(playerIndex, pawnIndex, 0, originalDiceValue); 
           return;
       }
 
+      // STEP mode: move tile-by-tile but with tighter timing
+      let currentStep = startStep;
       const loopCount = Math.abs(stepsToMove);
-      const direction = isReverse ? -1 : 1;
+
+      if (currentStep === -1) {
+          await sleep(80);
+          applyPosition(0);
+          audioService.playStep();
+          await sleep(160);
+          await finalizeMove(playerIndex, pawnIndex, 0, originalDiceValue);
+          setIsAnimating(false);
+          return;
+      }
 
       for (let i = 0; i < loopCount; i++) {
           if (direction === 1 && currentStep >= 56) break;
-          if (direction === -1 && currentStep <= 0) break; // Don't go back into base from track
-
+          if (direction === -1 && currentStep <= 0) break;
           currentStep += direction;
-          
-          setGameState(prev => {
-              const newP = [...prev.players];
-              newP[playerIndex].pawns[pawnIndex] = currentStep;
-              return { ...prev, players: newP };
-          });
+          applyPosition(currentStep);
           audioService.playStep();
-          await new Promise(r => setTimeout(r, 200));
+          await sleep(140);
       }
 
+      await finalizeMove(playerIndex, pawnIndex, currentStep, originalDiceValue);
       setIsAnimating(false);
-      finalizeMove(playerIndex, pawnIndex, currentStep, originalDiceValue);
   };
 
   const finalizeMove = async (playerIndex: number, pawnIndex: number, finalStep: number, diceUsed: number) => {
-      let newPlayers = [...gameState.players];
+      const state = gameStateRef.current;
+      let newPlayers = [...state.players];
       let currentPlayer = newPlayers[playerIndex];
       let powerUpMsg = "";
       let skipTurnSwitch = false; 
@@ -753,12 +814,12 @@ const App: React.FC = () => {
       // 1. Check PowerUps
       if (finalStep < 52 && finalStep >= 0) {
           const globalIdx = getGlobalPathIndex(playerIndex, finalStep);
-          const powerUp = gameState.boardPowerUps[globalIdx];
+          const powerUp = state.boardPowerUps[globalIdx];
           
           if (powerUp) {
               audioService.playPowerUp();
               
-              let newBoardPowerUps = {...gameState.boardPowerUps};
+              let newBoardPowerUps = {...state.boardPowerUps};
               delete newBoardPowerUps[globalIdx];
               
               // Calculate occupied spots to prevent spawn on player
@@ -772,15 +833,19 @@ const App: React.FC = () => {
                   });
               });
 
-              newBoardPowerUps = spawnRandomPowerUp(newBoardPowerUps, gameState.settings.activePowerUps, occupied);
-              setGameState(prev => ({...prev, boardPowerUps: newBoardPowerUps}));
+              newBoardPowerUps = spawnRandomPowerUp(newBoardPowerUps, state.settings.activePowerUps, occupied);
+              setGameState(prev => {
+                  const next = { ...prev, boardPowerUps: newBoardPowerUps };
+                  gameStateRef.current = next;
+                  return next;
+              });
 
               switch(powerUp) {
                   case PowerUpType.ROCKET:
                       audioService.playTeleport();
                       triggerCameo(playerIndex, 'idle');
-                      const minR = gameState.settings.rocketMin;
-                      const maxR = gameState.settings.rocketMax;
+                      const minR = state.settings.rocketMin;
+                      const maxR = state.settings.rocketMax;
                       const extraSteps = Math.floor(Math.random() * (maxR - minR + 1)) + minR;
                       powerUpMsg = `🚀 Roket! +${extraSteps}`; 
                       let rocketLand = Math.min(finalStep + extraSteps, 56);
@@ -796,7 +861,7 @@ const App: React.FC = () => {
                       break;
 
                   case PowerUpType.TRAP:
-                      const fDur = gameState.settings.freezeDuration;
+                      const fDur = state.settings.freezeDuration;
                       powerUpMsg = `❄️ Beku ${fDur} giliran!`;
                       newPlayers[playerIndex].pawnEffects[pawnIndex].frozenTurns = fDur + 1; 
                       triggerCameo(playerIndex, 'sad');
@@ -887,8 +952,8 @@ const App: React.FC = () => {
                       break;
                   
                   case PowerUpType.SAFE_BOOST:
-                      powerUpMsg = `⭐ Boost aman +${gameState.settings.safeBoost}`;
-                      const boost = gameState.settings.safeBoost;
+                      powerUpMsg = `⭐ Boost aman +${state.settings.safeBoost}`;
+                      const boost = state.settings.safeBoost;
                       let bLand = Math.min(finalStep + boost, 56);
                       newPlayers[playerIndex].pawns[pawnIndex] = bLand;
                       finalStep = bLand;
@@ -950,7 +1015,7 @@ const App: React.FC = () => {
 
                        if (pawnsAtSpot.length > 0) {
                            // Stacked Rule
-                           if (pawnsAtSpot.length > 1 && !gameState.settings.allowKillStacked) {
+                           if (pawnsAtSpot.length > 1 && !state.settings.allowKillStacked) {
                                showNotification("🛡️ Tameng numpuk! Aman.");
                            } else {
                                // Kill 'em
@@ -1010,10 +1075,14 @@ const App: React.FC = () => {
       }
 
       // Update State
-      setGameState(prev => ({ ...prev, players: newPlayers }));
+      setGameState(prev => {
+          const next = { ...prev, players: newPlayers };
+          gameStateRef.current = next;
+          return next;
+      });
 
       // Switch Turn Check
-      const rollAgainSix = (diceUsed === 6 && gameState.settings.sixMoreTurn);
+      const rollAgainSix = (diceUsed === 6 && state.settings.sixMoreTurn);
       
       // Bonus turn conditions: Kill, Roll 6, Dice+ Powerup, OR Pawn Finished
       if (killOccurred || rollAgainSix || skipTurnSwitch || pawnFinished) {
@@ -1049,7 +1118,7 @@ const App: React.FC = () => {
             return;
         }
         if (currentStep > 0 && currentStep < 56) {
-             animatePawnMovement(gameState.currentPlayerIndex, pawnIndex, currentStep, -dice, true, dice);
+             animatePawnMovement(gameState.currentPlayerIndex, pawnIndex, currentStep, dice, true, dice);
              return;
         } else {
             return; // Can't move reversed if finished
@@ -1069,14 +1138,8 @@ const App: React.FC = () => {
     }
   };
 
-  const performRoll = (autoOverride: boolean = false) => {
+  const performRoll = () => {
     if (rolling || gameState.diceRolled || gameState.waitingForMove) return; // Prevent double clicks
-    
-    // If Manual Mode, open picker
-    if (diceMode === 'MANUAL' && !autoOverride) {
-        setShowManualPicker(true);
-        return;
-    }
     setShowManualPicker(false);
 
     setRolling(true);
@@ -1086,7 +1149,7 @@ const App: React.FC = () => {
     
     setTimeout(() => {
       let roll = Math.floor(Math.random() * 6) + 1;
-      const finalVal = roll * doubleMult;
+              const finalVal = roll * doubleMult;
 
       setRolling(false);
       
@@ -1132,40 +1195,43 @@ const App: React.FC = () => {
   };
   
   const handleManualRoll = (val: number) => {
-     setRolling(true);
-     audioService.playDiceRoll();
+     if (rolling || gameState.waitingForMove) return;
+     setRolling(false);
+     setShowManualPicker(false);
      const doubleMult = gameState.players[gameState.currentPlayerIndex].hasDoubleStep ? 2 : 1;
+     const finalVal = val * doubleMult;
      
-     setTimeout(() => {
-         setRolling(false);
-         setShowManualPicker(false);
-         const finalVal = val * doubleMult;
-         
-         setGameState(prev => {
-            const p = [...prev.players];
-            p[prev.currentPlayerIndex].hasDoubleStep = false;
-            
-            // Basic valid move check logic same as auto...
-            const currentPlayer = p[prev.currentPlayerIndex];
-            const hasMove = currentPlayer.pawns.some((step, idx) => {
-              if (currentPlayer.pawnEffects[idx].frozenTurns > 0) return false;
-              if (currentPlayer.isReversed) return (step === -1 ? finalVal === 6 : step > 0 && step < 56);
-              return step === -1 ? finalVal === 6 : (step + finalVal <= 56);
-            });
+     setGameState(prev => {
+        const p = [...prev.players];
+        p[prev.currentPlayerIndex].hasDoubleStep = false;
+        
+        const currentPlayer = p[prev.currentPlayerIndex];
+        const hasMove = currentPlayer.pawns.some((step, idx) => {
+          if (currentPlayer.pawnEffects[idx].frozenTurns > 0) return false;
+          if (currentPlayer.isReversed) return (step === -1 ? finalVal === 6 : step > 0 && step < 56);
+          return step === -1 ? finalVal === 6 : (step + finalVal <= 56);
+        });
 
-            if(!hasMove) {
-                const lockedIdx = prev.currentPlayerIndex;
-                setTimeout(() => switchTurn(p, 1, lockedIdx), 1000);
-            }
+        if(!hasMove) {
+            const lockedIdx = prev.currentPlayerIndex;
+            setTimeout(() => switchTurn(p, 1, lockedIdx), 1000);
+        }
 
-            return {
-                ...prev, players: p, diceValue: finalVal, diceRolled: true, waitingForMove: hasMove, consecutiveSixes: val===6 ? prev.consecutiveSixes+1 : 0
-            }
-         });
-     }, 500);
+        return {
+            ...prev, players: p, diceValue: finalVal, diceRolled: true, waitingForMove: hasMove, consecutiveSixes: val===6 ? prev.consecutiveSixes+1 : 0
+        }
+     });
   };
 
   // --- RENDERING HELPERS ---
+
+  const handleDiceClick = () => {
+      if (gameState.settings.diceMode === 'MANUAL') {
+          openManualPicker();
+          return;
+      }
+      performRoll();
+  };
 
   const renderPlayersMenu = () => (
       <div className="flex flex-col gap-6 w-full max-w-6xl p-6 glass-panel rounded-2xl animate-in fade-in zoom-in duration-300 h-full max-h-[85vh] overflow-y-auto">
@@ -1502,12 +1568,36 @@ const App: React.FC = () => {
          {settingsTab === 'GAME' && (
             <>
              <section>
+                 <h3 className="font-bold text-sm uppercase text-sky-300 mb-2">Animasi Bidak</h3>
+                 <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                     <span className="text-sm opacity-80">Gaya gerak</span>
+                     <select
+                        className="bg-black/40 border border-white/10 rounded-lg px-3 py-2 text-sm"
+                        value={gameState.settings.movementStyle}
+                        onChange={e => setGameState(p => ({...p, settings: {...p.settings, movementStyle: e.target.value as 'STEP' | 'HOP'}}))}
+                     >
+                        <option value="STEP">Step by step (1 kotak)</option>
+                        <option value="HOP">Langsung loncat ke tujuan</option>
+                     </select>
+                 </div>
+                 <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between mt-2">
+                     <span className="text-sm opacity-80">Matikan animasi idle bidak</span>
+                     <input
+                        type="checkbox"
+                        checked={gameState.settings.disablePawnIdleAnim}
+                        onChange={e => setGameState(p => ({...p, settings: {...p.settings, disablePawnIdleAnim: e.target.checked}}))}
+                        className="w-5 h-5 accent-sky-400"
+                     />
+                 </div>
+             </section>
+
+             <section>
                  <h3 className="font-bold text-sm uppercase text-amber-300 mb-2">Aturan Main</h3>
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
-                         <span className="text-sm">Boleh bunuh bidak numpuk</span>
-                         <input type="checkbox" checked={gameState.settings.allowKillStacked} onChange={e => setGameState(p => ({...p, settings: {...p.settings, allowKillStacked: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
-                     </div>
+                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                         <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                             <span className="text-sm">Boleh bunuh bidak numpuk</span>
+                             <input type="checkbox" checked={gameState.settings.allowKillStacked} onChange={e => setGameState(p => ({...p, settings: {...p.settings, allowKillStacked: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
+                         </div>
                      <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
                          <span className="text-sm">Batasin 3x dapet enam</span>
                          <input type="checkbox" checked={gameState.settings.limitTripleSix} onChange={e => setGameState(p => ({...p, settings: {...p.settings, limitTripleSix: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
@@ -1515,6 +1605,23 @@ const App: React.FC = () => {
                      <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
                          <span className="text-sm">Dapet 6 lempar lagi</span>
                          <input type="checkbox" checked={gameState.settings.sixMoreTurn} onChange={e => setGameState(p => ({...p, settings: {...p.settings, sixMoreTurn: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
+                      </div>
+                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                         <span className="text-sm">Tampilkan cameo papan</span>
+                         <input type="checkbox" checked={gameState.settings.enableCameo} onChange={e => setGameState(p => ({...p, settings: {...p.settings, enableCameo: e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
+                     </div>
+                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                         <span className="text-sm">Animasi power-up di papan</span>
+                         <input type="checkbox" checked={!gameState.settings.disablePowerUpAnim} onChange={e => setGameState(p => ({...p, settings: {...p.settings, disablePowerUpAnim: !e.target.checked}}))} className="w-5 h-5 accent-amber-500" />
+                     </div>
+                     <div className="bg-black/20 p-3 rounded-lg flex items-center justify-between">
+                         <span className="text-sm">Mode Dadu (Manual = pilih angka)</span>
+                         <button 
+                            onClick={toggleDiceMode}
+                            className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold"
+                         >
+                            {gameState.settings.diceMode === 'AUTO' ? 'AUTO' : 'MANUAL'}
+                         </button>
                      </div>
                  </div>
                  
@@ -1764,10 +1871,11 @@ const App: React.FC = () => {
                     boardColor={gameState.settings.boardColor}
                     theme={gameState.settings.theme}
                     currentPlayerIndex={gameState.currentPlayerIndex}
+                    disablePowerUpAnim={gameState.settings.disablePowerUpAnim}
                  />
                  {/* Cameo overlay */}
                  <AnimatePresence>
-                   {boardCameo && (() => {
+                   {gameState.settings.enableCameo && boardCameo && (() => {
                         const moodAnim = boardCameo.mood === 'sad'
                           ? { initial: { opacity: 0, y: 20, scale: 0.9, rotate: -3 }, animate: { opacity: 1, y: [20, 0, 5], scale: [0.9, 1, 0.95], rotate: [-6, -2, -4] }, exit: { opacity: 0, y: -10, scale: 0.8 } }
                           : boardCameo.mood === 'mad'
@@ -1842,6 +1950,7 @@ const App: React.FC = () => {
                                     isShielded={player.pawnEffects[pawnIdx].isShielded}
                                     frozenTurns={player.pawnEffects[pawnIdx].frozenTurns}
                                     disableEmotes={gameState.settings.disablePawnEmotes}
+                                    disableIdleAnimations={gameState.settings.disablePawnIdleAnim}
                                  />
                              );
                          })
@@ -1852,10 +1961,19 @@ const App: React.FC = () => {
              {/* DICE CONTROL */}
              <div className={`absolute ${dicePosClass} transition-all duration-500 z-50`}>
                   <div className="relative group">
+                      <div className="absolute -top-10 left-1/2 -translate-x-1/2 flex items-center gap-2 text-[10px] font-bold bg-black/60 px-3 py-1 rounded-full border border-white/10">
+                          <span>Mode:</span>
+                          <button 
+                             className={`px-2 py-0.5 rounded-full ${gameState.settings.diceMode === 'MANUAL' ? 'bg-amber-400 text-black' : 'bg-white/10 text-white'}`}
+                             onClick={toggleDiceMode}
+                          >
+                             {gameState.settings.diceMode}
+                          </button>
+                      </div>
                       <Dice 
                          value={gameState.diceValue} 
                          rolling={rolling} 
-                         onRoll={performRoll} 
+                         onRoll={handleDiceClick} 
                          disabled={gameState.currentPlayerIndex !== gameState.players[0].id && false /* TODO: AI */}
                          color={currentPlayer.hex}
                       />
@@ -1913,12 +2031,17 @@ const App: React.FC = () => {
           )}
               {menuView === 'SETUP' && (
                <motion.div key="setup" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} className="w-full h-full flex items-center justify-center bg-black/50 p-4">
-                  <div className="glass-panel p-8 rounded-2xl flex flex-col gap-6 max-w-md w-full text-center">
-                      <h2 className="text-3xl font-black text-blue-400">Setelan Match</h2>
-                      <div className="flex justify-between items-center bg-white/5 p-4 rounded-xl">
-                          <span>Mode Dadu</span>
-                          <button onClick={() => setDiceMode(m => m === 'AUTO' ? 'MANUAL' : 'AUTO')} className="font-bold text-amber-400">{diceMode}</button>
-                      </div>
+                 <div className="glass-panel p-8 rounded-2xl flex flex-col gap-6 max-w-md w-full text-center">
+                     <h2 className="text-3xl font-black text-blue-400">Setelan Match</h2>
+                     <div className="flex justify-between items-center bg-white/5 p-4 rounded-xl">
+                         <span>Mode Dadu (Manual = pilih angka)</span>
+                         <button 
+                           onClick={() => setGameState(p => ({...p, settings: {...p.settings, diceMode: p.settings.diceMode === 'AUTO' ? 'MANUAL' : 'AUTO'}}))}
+                           className="font-bold text-amber-400"
+                         >
+                           {gameState.settings.diceMode}
+                         </button>
+                     </div>
                       <div className="flex justify-between items-center bg-white/5 p-4 rounded-xl">
                           <span>Auto Play Demo</span>
                           <button 

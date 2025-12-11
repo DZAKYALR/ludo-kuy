@@ -10,9 +10,10 @@ interface LudoBoardProps {
   boardColor?: string;
   theme: BoardTheme;
   currentPlayerIndex: number;
+  disablePowerUpAnim?: boolean;
 }
 
-const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '#ffffff', theme = BoardTheme.CLASSIC, currentPlayerIndex }) => {
+const LudoBoard: React.FC<LudoBoardProps> = ({ players, powerUps, boardColor = '#ffffff', theme = BoardTheme.CLASSIC, currentPlayerIndex, disablePowerUpAnim = false }) => {
   const calmTimes = [0, 0.5, 0.65, 0.8, 0.92, 1];
   const calmDuration = 4;
 
@@ -250,17 +251,25 @@ const powerUpAnimations: Record<PowerUpType, any> = {
                     delay: (motionCfg.transition?.delay || 0) + phase,
                     repeatDelay: (motionCfg.transition?.repeatDelay || 0) + repeatJitter
                 };
-                content = (
-                    <motion.span 
-                        initial={motionCfg.initial}
-                        animate={motionCfg.animate}
-                        transition={mergedTransition}
-                        className={`text-2xl filter drop-shadow-md z-10 select-none ${motionCfg.className || ''}`}
-                        style={motionCfg.style}
-                    >
-                        {pObj.icon}
-                    </motion.span>
-                );
+                if (disablePowerUpAnim) {
+                    content = (
+                        <span className="text-2xl z-10 select-none">
+                            {pObj.icon}
+                        </span>
+                    );
+                } else {
+                    content = (
+                        <motion.span 
+                            initial={motionCfg.initial}
+                            animate={motionCfg.animate}
+                            transition={mergedTransition}
+                            className={`text-2xl filter drop-shadow-md z-10 select-none ${motionCfg.className || ''}`}
+                            style={motionCfg.style}
+                        >
+                            {pObj.icon}
+                        </motion.span>
+                    );
+                }
                 customClass = styles.powerUpCell;
                 cellStyle = {}; 
             } else {

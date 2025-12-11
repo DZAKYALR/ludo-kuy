@@ -27,6 +27,7 @@ interface PawnProps {
     frozenTurns: number;
     disableEmotes?: boolean;
     isAttacking?: boolean;
+    disableIdleAnimations?: boolean;
 }
 
 type IdleAction = 'breathing' | 'jump' | 'shimmy' | 'float' | 'warp' | 'wave' | 'peek' | 'look';
@@ -46,7 +47,8 @@ const Pawn: React.FC<PawnProps> = ({
     isShielded,
     frozenTurns,
     disableEmotes,
-    isAttacking
+    isAttacking,
+    disableIdleAnimations
 }) => {
     const [prevStep, setPrevStep] = useState(stepIndex);
     const [isKilled, setIsKilled] = useState(false);
@@ -57,6 +59,7 @@ const Pawn: React.FC<PawnProps> = ({
 
     // Randomize Idle Animation
     useEffect(() => {
+        if (disableIdleAnimations) return;
         // Random delay to desync pawns
         const initialDelay = Math.random() * 2000;
 
@@ -75,7 +78,7 @@ const Pawn: React.FC<PawnProps> = ({
         }, initialDelay);
 
         return () => clearTimeout(timeout);
-    }, []);
+    }, [disableIdleAnimations]);
 
     useEffect(() => {
         if (prevStep !== -1 && stepIndex === -1) {
@@ -231,6 +234,12 @@ const Pawn: React.FC<PawnProps> = ({
             scale: [1, 0, 1],
             opacity: [1, 0, 1],
             transition: { duration: 1.5 }
+        },
+        static: {
+            scale: 1,
+            y: 0,
+            rotate: 0,
+            transition: { duration: 0 }
         }
     };
 
@@ -239,7 +248,9 @@ const Pawn: React.FC<PawnProps> = ({
     else if (stepIndex >= 56) posState = "won";
 
     let animState = "breathing";
-    if (isAttacking) animState = "attack";
+    if (disableIdleAnimations) {
+        animState = "static";
+    } else if (isAttacking) animState = "attack";
     else if (isKilled) animState = "killed";
     else if (stepIndex >= 56) animState = "won";
     else animState = idleAction;
@@ -428,6 +439,7 @@ const Pawn: React.FC<PawnProps> = ({
     return (
         <motion.div
             className="absolute flex items-center justify-center cursor-pointer pointer-events-auto will-change-transform"
+            layout
             initial={false}
             animate={{
                 left: `${pos.x * CELL_SIZE}%`,
@@ -435,7 +447,7 @@ const Pawn: React.FC<PawnProps> = ({
                 zIndex: canMove ? 1000 : (stepIndex === -1 ? 10 : 100 + spotIndex + Math.floor(pos.y)),
                 ...positionVariants[posState] as any
             }}
-            transition={{ type: 'spring', stiffness: 300, damping: 25 }}
+            transition={{ type: 'spring', stiffness: 220, damping: 26, mass: 0.8 }}
             onClick={(e) => {
                 if (canMove) {
                     e.stopPropagation();
@@ -509,6 +521,7 @@ export default React.memo(Pawn, (prev, next) => {
         prev.theme === next.theme &&
         prev.disableEmotes === next.disableEmotes &&
         prev.color === next.color &&
-        prev.isAttacking === next.isAttacking
+        prev.isAttacking === next.isAttacking &&
+        prev.disableIdleAnimations === next.disableIdleAnimations
     );
 });

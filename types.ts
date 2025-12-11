@@ -76,6 +76,11 @@ export interface Player {
 export interface GameSettings {
   limitTripleSix: boolean;
   sixMoreTurn: boolean; // NEW: Roll again on 6
+  movementStyle: 'STEP' | 'HOP';
+  diceMode: DiceMode;
+  disablePawnIdleAnim: boolean;
+  enableCameo: boolean;
+  disablePowerUpAnim: boolean;
   activePowerUps: PowerUpType[]; 
   boardColor: string;
   boardBackground: string | null;
