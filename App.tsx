@@ -208,17 +208,34 @@ const App: React.FC = () => {
   const [showAutoConfirm, setShowAutoConfirm] = useState(false);
 
   // --- EFFECTS ---
+  const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
       gameStateRef.current = gameState;
   }, [gameState]);
 
-  // Auto-Save Effect
+  // Auto-Save Effect (throttled)
   useEffect(() => {
-      if (gameState.gameStarted && !gameState.winner) {
-          saveCurrentGame(gameState);
+      if (!gameState.gameStarted || gameState.winner) return;
+      if (saveTimerRef.current) {
+          window.clearTimeout(saveTimerRef.current);
       }
-  }, [gameState]);
+      saveTimerRef.current = window.setTimeout(() => {
+          saveCurrentGame(gameStateRef.current);
+      }, 1000);
+
+      return () => {
+          if (saveTimerRef.current) {
+              window.clearTimeout(saveTimerRef.current);
+          }
+      };
+  }, [
+      gameState.gameStarted,
+      gameState.winner,
+      gameState.players,
+      gameState.currentPlayerIndex,
+      gameState.boardPowerUps
+  ]);
 
   // Check save on mount
   useEffect(() => {
@@ -242,29 +259,53 @@ const App: React.FC = () => {
       audioService.setSfxEnabled(gameState.settings.sfxEnabled);
       audioService.setBacksoundEnabled(gameState.settings.backsoundEnabled);
   }, [gameState.settings.sfxEnabled, gameState.settings.backsoundEnabled]);
+
+  // Respect reduced-motion by auto-switching to HOP (single jump) for lighter renders
+  useEffect(() => {
+      const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const apply = (matches: boolean) => {
+          if (matches && gameStateRef.current.settings.movementStyle === 'STEP') {
+              setGameState(prev => ({ ...prev, settings: { ...prev.settings, movementStyle: 'HOP' } }));
+          }
+      };
+      apply(media.matches);
+      const listener = (e: MediaQueryListEvent) => apply(e.matches);
+      media.addEventListener('change', listener);
+      return () => media.removeEventListener('change', listener);
+  }, []);
   // Simple auto-play demo: if enabled, roll automatically when it's a human's turn and no move yet
   useEffect(() => {
+      const { diceMode } = gameState.settings;
+      const { gameStarted, winner, waitingForMove, diceRolled } = gameState;
       if (autoPlay !== 'DEMO') return;
-      if (gameState.settings.diceMode === 'MANUAL') return; // honor manual pick mode
-      if (!gameState.gameStarted || gameState.winner || isAnimating || showManualPicker) return;
-      if (gameState.waitingForMove) {
-          // If only one move, let existing auto-move effect handle it
-          return;
-      }
-      if (!gameState.diceRolled) {
+      if (diceMode === 'MANUAL') return; // honor manual pick mode
+      if (!gameStarted || winner || isAnimating || showManualPicker) return;
+      if (waitingForMove) return;
+      if (!diceRolled) {
           performRoll(); // auto demo rolls only in AUTO mode
       }
-  }, [autoPlay, gameState, isAnimating, showManualPicker]);
+  }, [
+      autoPlay,
+      gameState.settings.diceMode,
+      gameState.gameStarted,
+      gameState.winner,
+      gameState.waitingForMove,
+      gameState.diceRolled,
+      isAnimating,
+      showManualPicker
+  ]);
 
   // Auto-select pawn when multiple choices exist
   useEffect(() => {
+      const { diceMode } = gameState.settings;
+      const { gameStarted, winner, waitingForMove, diceValue, players, currentPlayerIndex } = gameState;
       if (autoPlay !== 'DEMO') return;
-      if (gameState.settings.diceMode === 'MANUAL') return; // manual pick should stay manual
-      if (!gameState.gameStarted || gameState.winner || isAnimating || showManualPicker) return;
-      if (!gameState.waitingForMove || !gameState.diceValue) return;
+      if (diceMode === 'MANUAL') return; // manual pick should stay manual
+      if (!gameStarted || winner || isAnimating || showManualPicker) return;
+      if (!waitingForMove || !diceValue) return;
 
-      const player = gameState.players[gameState.currentPlayerIndex];
-      const dice = gameState.diceValue;
+      const player = players[currentPlayerIndex];
+      const dice = diceValue;
       const movable: number[] = [];
       player.pawns.forEach((step, idx) => {
           if (player.pawnEffects[idx].frozenTurns > 0) return;
