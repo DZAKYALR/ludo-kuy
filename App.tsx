@@ -141,11 +141,11 @@ const EMOTE_LABELS: Record<string, string> = {
 const App: React.FC = () => {
   const BGM_PRESETS = [
     { label: 'Chip Loop (Offline)', url: 'generated' },
-    { label: 'Local: EDM Gaming 335408', url: '/music/edm-gaming-music-335408(1).mp3' },
-    { label: 'Local: Gaming BG 379533', url: '/music/game-gaming-minecraft-background-music-379533(1).mp3' },
-    { label: 'Local: Kids Gaming 295075', url: '/music/kids-game-gaming-background-music-295075(1).mp3' },
-    { label: 'Local: Beats 405002', url: '/music/no-copyright-gaming-background-music-for-minecraftgaming-405002(1).mp3' },
-    { label: 'Local: Fun Playtime 259703', url: '/music/play-time-fun-upbeat-gaming-birthday-music-259703(1).mp3' }
+    { label: 'Cloud: EDM Gaming 335408', url: 'https://src.kuy.my.id/music/edm-gaming-music-335408(1).mp3' },
+    { label: 'Cloud: Gaming BG 379533', url: 'https://src.kuy.my.id/music/game-gaming-minecraft-background-music-379533(1).mp3' },
+    { label: 'Cloud: Kids Gaming 295075', url: 'https://src.kuy.my.id/music/kids-game-gaming-background-music-295075(1).mp3' },
+    { label: 'Cloud: Beats 405002', url: 'https://src.kuy.my.id/music/no-copyright-gaming-background-music-for-minecraftgaming-405002(1).mp3' },
+    { label: 'Cloud: Fun Playtime 259703', url: 'https://src.kuy.my.id/music/play-time-fun-upbeat-gaming-birthday-music-259703(1).mp3' }
   ];
   // --- STATE ---
   const [gameState, setGameState] = useState<GameState>({

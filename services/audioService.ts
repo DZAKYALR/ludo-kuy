@@ -5,35 +5,36 @@ class AudioService {
   private volume: number = 0.3;
   private bgmLoopId: number | null = null;
   private currentTrack: string = '';
-  // Banks filled with local files (served from /sfx/**)
+  private CDN_BASE = 'https://src.kuy.my.id';
+  // Banks now point to CDN-hosted assets to avoid local/CORS issues (paths mirror previous /sfx structure)
   private sfxBank: Record<'sad' | 'laugh' | 'intense' | 'congrate', string[]> = {
     sad: [
-      '/sfx/sad/man-crying-3-184689.mp3',
-      '/sfx/sad/crying-male-103153.mp3',
-      '/sfx/sad/sad-trumpet-46384.mp3',
-      '/sfx/sad/crying-411857.mp3',
+      `${this.CDN_BASE}/sfx/sad/crying-411857.mp3`,
+      `${this.CDN_BASE}/sfx/sad/crying-male-103153.mp3`,
+      `${this.CDN_BASE}/sfx/sad/man-crying-3-184689.mp3`,
+      `${this.CDN_BASE}/sfx/sad/sad-trumpet-46384.mp3`,
     ],
     laugh: [
-      '/sfx/laugh/sinister-laugh-140131.mp3',
-      '/sfx/laugh/evil-laugh-89423.mp3',
-      '/sfx/laugh/witch-laugh-401713.mp3',
+      `${this.CDN_BASE}/sfx/laugh/evil-laugh-89423.mp3`,
+      `${this.CDN_BASE}/sfx/laugh/sinister-laugh-140131.mp3`,
+      `${this.CDN_BASE}/sfx/laugh/witch-laugh-401713.mp3`,
     ],
     intense: [
-      '/sfx/intense/ouch-43811.mp3',
-      '/sfx/intense/ouchmp3-14591.mp3',
-      '/sfx/intense/desperate-shout-106691.mp3',
+      `${this.CDN_BASE}/sfx/intense/desperate-shout-106691.mp3`,
+      `${this.CDN_BASE}/sfx/intense/ouch-43811.mp3`,
+      `${this.CDN_BASE}/sfx/intense/ouchmp3-14591.mp3`,
     ],
     congrate: [
-      '/sfx/congrate/clap-100659.mp3',
-      '/sfx/congrate/congratulations-deep-voice-172193.mp3',
-      '/sfx/congrate/crowd-cheer-in-school-auditorium-236699.mp3',
-      '/sfx/congrate/tada-fanfare-a-6313.mp3',
+      `${this.CDN_BASE}/sfx/congrate/clap-100659.mp3`,
+      `${this.CDN_BASE}/sfx/congrate/congratulations-deep-voice-172193.mp3`,
+      `${this.CDN_BASE}/sfx/congrate/crowd-cheer-in-school-auditorium-236699.mp3`,
+      `${this.CDN_BASE}/sfx/congrate/tada-fanfare-a-6313.mp3`,
     ],
   };
 
   private backsoundBank: Record<'sad' | 'congrate', string[]> = {
-    sad: ['/sfx/backsound/sad/aww-8277.mp3'],
-    congrate: ['/sfx/backsound/congrate/crowd-cheer-406646.mp3'],
+    sad: [`${this.CDN_BASE}/sfx/backsound/sad/aww-8277.mp3`],
+    congrate: [`${this.CDN_BASE}/sfx/backsound/congrate/crowd-cheer-406646.mp3`],
   };
 
   private getContext(): AudioContext {
@@ -226,6 +227,7 @@ class AudioService {
           const pick = bank.length ? bank[Math.floor(Math.random() * bank.length)] : null;
           if (pick) {
               const a = new Audio(pick);
+              a.crossOrigin = 'anonymous';
               a.volume = 0.5;
               a.play().catch(() => this.playTone(200, 'triangle', 0.2, 0.2));
               // Hard cap: stop after ~5s to avoid long files hogging soundscape
@@ -251,6 +253,7 @@ class AudioService {
       const pick = bank.length ? bank[Math.floor(Math.random() * bank.length)] : null;
       if (!pick) return;
       const a = new Audio(pick);
+      a.crossOrigin = 'anonymous';
       a.volume = 0.35;
       a.play().catch(() => {});
       setTimeout(() => { a.pause(); a.currentTime = 0; }, 5000);

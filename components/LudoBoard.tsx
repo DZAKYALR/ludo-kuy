@@ -365,4 +365,13 @@ const powerUpAnimations: Record<PowerUpType, any> = {
   );
 };
 
-export default React.memo(LudoBoard);
+export default React.memo(LudoBoard, (prev, next) => {
+  return (
+    prev.players === next.players &&
+    prev.powerUps === next.powerUps &&
+    prev.boardColor === next.boardColor &&
+    prev.theme === next.theme &&
+    prev.currentPlayerIndex === next.currentPlayerIndex &&
+    prev.disablePowerUpAnim === next.disablePowerUpAnim
+  );
+});

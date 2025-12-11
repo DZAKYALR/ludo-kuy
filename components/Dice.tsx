@@ -125,4 +125,12 @@ const getDots = (face: number, color: string) => {
     ));
 }
 
-export default Dice;
+export default React.memo(Dice, (prev, next) => {
+  return (
+    prev.value === next.value &&
+    prev.rolling === next.rolling &&
+    prev.disabled === next.disabled &&
+    prev.color === next.color &&
+    prev.onRoll === next.onRoll
+  );
+});
